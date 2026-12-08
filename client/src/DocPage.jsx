@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useEditor, useEditorState, EditorContent } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
 import { api, TITLE_MAX } from './api.js';
 import { Find, setFind } from './find.js';
-import { Avatar, Icon, MOBILE, useEscape, useMedia } from './ui.jsx';
+import { Avatar, Icon, MOBILE, guardClicks, useDismiss, useEscape, useMedia } from './ui.jsx';
 import { ErrorBoundary, ErrorScreen, kindFor, RETRYABLE } from './errors.jsx';
 import { EditingNow, RemoteUpdateNote, ConflictBanner } from './Presence.jsx';
 import { useDocSync } from './useDocSync.js';
@@ -220,7 +220,18 @@ function Sheet({ mobile, open, onClose, label, className, as = 'div', children }
   const Tag = as;
   return (
     <>
-      {mobile && <div className="backdrop" onClick={onClose} aria-hidden="true" />}
+      {mobile && (
+        <div
+          className="backdrop"
+          aria-hidden="true"
+          onClick={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            onClose();
+            guardClicks();
+          }}
+        />
+      )}
       <Tag
         ref={ref}
         className={`${className} ${mobile ? 'sheet' : ''}`}
@@ -252,10 +263,10 @@ function DownloadMenu({ doc, mobile }) {
   useEffect(() => {
     if (!open || mobile) return undefined;
     menu.current?.querySelector('a')?.focus();
-    const onDown = (e) => !menu.current?.contains(e.target) && !btn.current?.contains(e.target) && setOpen(false);
-    document.addEventListener('pointerdown', onDown);
-    return () => document.removeEventListener('pointerdown', onDown);
   }, [open, mobile]);
+  const shut = useCallback(() => setOpen(false), []);
+  const insideRefs = useMemo(() => [menu, btn], []);
+  useDismiss(open && !mobile, insideRefs, shut);
   const items = DOWNLOADS;
   const onKey = (e) => {
     const links = [...menu.current.querySelectorAll('a')];

@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { Avatar, Icon, MOBILE, useEscape, useMedia } from './ui.jsx';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Avatar, Icon, MOBILE, useDismiss, useEscape, useMedia } from './ui.jsx';
 import ThemeSwitch from './ThemeSwitch.jsx';
 
 // The signed-in account behind the avatar: who you are, switch demo account, sign out.
@@ -18,12 +18,10 @@ export default function ProfileMenu({ user, users, onSwitch, onSignOut }) {
   useEffect(() => {
     if (!open) return undefined;
     panel.current?.querySelector('button')?.focus();
-    const outside = (e) => {
-      if (!panel.current?.contains(e.target) && !btn.current?.contains(e.target)) setOpen(false);
-    };
-    document.addEventListener('pointerdown', outside);
-    return () => document.removeEventListener('pointerdown', outside);
   }, [open]);
+  const shut = useCallback(() => setOpen(false), []);
+  const insideRefs = useMemo(() => [panel, btn], []);
+  useDismiss(open, insideRefs, shut);
 
   const trap = (e) => {
     if (e.key !== 'Tab') return;

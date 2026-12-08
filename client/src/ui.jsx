@@ -90,6 +90,34 @@ export function useEscape(open, onClose) {
   }, [open, onClose]);
 }
 
+// After a popup closes, swallow clicks for a moment so the closing tap can't also press what was underneath it
+// (a tap's click can arrive after the backdrop is gone, or as a second "ghost" click on some phones).
+export function guardClicks(ms = 350) {
+  const block = (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+  };
+  document.addEventListener('click', block, true);
+  setTimeout(() => document.removeEventListener('click', block, true), ms);
+}
+
+// Closes a popup on a click outside it. Closing waits for the click (not pointerdown, when the finger is still
+// down), and that click is eaten so it does not also activate the button or card behind the popup.
+export function useDismiss(open, refs, onClose) {
+  useEffect(() => {
+    if (!open) return undefined;
+    const onClick = (e) => {
+      if (refs.some((r) => r.current?.contains(e.target))) return;
+      e.preventDefault();
+      e.stopPropagation();
+      onClose();
+      guardClicks();
+    };
+    document.addEventListener('click', onClick, true);
+    return () => document.removeEventListener('click', onClick, true);
+  }, [open, refs, onClose]);
+}
+
 const rtf = new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' });
 export function timeAgo(iso) {
   if (!iso) return '';

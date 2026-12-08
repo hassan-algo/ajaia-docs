@@ -273,3 +273,35 @@ test('theme toggle on the sign-in screen switches to dark and survives a reload'
   await page.getByRole('button', { name: 'System theme' }).click();
   await expect(root).toHaveAttribute('data-theme-pref', 'system');
 });
+
+test.describe('phone: closing a popup does not tap what is behind it', () => {
+  test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  test('tapping the backdrop over a doc card or the back button only closes the sheet', async ({ page }) => {
+    await signIn(page, 'Alice Owner');
+    await page.locator('.nav-new').click();
+    await expect(page.locator('.prose')).toBeVisible();
+    const docHash = new URL(page.url()).hash;
+
+    // Document actions sheet: tap the backdrop right over the Back button.
+    const back = await page.getByRole('link', { name: 'Back to documents' }).boundingBox();
+    await page.getByRole('button', { name: 'Document actions' }).click();
+    await expect(page.getByRole('dialog', { name: 'Document actions' })).toBeVisible();
+    await page.touchscreen.tap(back.x + back.width / 2, back.y + back.height / 2);
+    await expect(page.getByRole('dialog', { name: 'Document actions' })).toBeHidden();
+    await page.waitForTimeout(500);
+    expect(new URL(page.url()).hash).toBe(docHash);
+
+    // Profile sheet on the home list: tap the backdrop right over a document card.
+    await page.getByRole('link', { name: 'Back to documents' }).click();
+    const card = page.locator('.doc-card').first();
+    await expect(card).toBeVisible();
+    const box = await card.boundingBox();
+    await page.locator('.profile-btn').click();
+    await expect(page.getByRole('dialog', { name: 'Account' })).toBeVisible();
+    await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
+    await expect(page.getByRole('dialog', { name: 'Account' })).toBeHidden();
+    await page.waitForTimeout(500);
+    expect(new URL(page.url()).hash).toMatch(/^#?\/?$/);
+    await expect(page.locator('.prose')).toHaveCount(0);
+  });
+});
