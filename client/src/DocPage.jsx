@@ -11,7 +11,8 @@ import { useDocSync } from './useDocSync.js';
 const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform);
 const MOD = isMac ? '⌘' : 'Ctrl';
 
-// Keeps bottom-docked bars above the on-screen keyboard (iOS/Android visual viewport).
+// Keeps bottom-docked bars above the on-screen keyboard. Android Chrome resizes the page itself
+// (interactive-widget=resizes-content in index.html), so this is the iOS / older-browser fallback.
 function useKeyboardInset() {
   useEffect(() => {
     const vv = window.visualViewport;
@@ -23,9 +24,11 @@ function useKeyboardInset() {
     on();
     vv.addEventListener('resize', on);
     vv.addEventListener('scroll', on);
+    window.addEventListener('resize', on); // Android with interactive-widget=resizes-content: inset goes back to 0
     return () => {
       vv.removeEventListener('resize', on);
       vv.removeEventListener('scroll', on);
+      window.removeEventListener('resize', on);
       document.documentElement.style.setProperty('--kb', '0px');
     };
   }, []);

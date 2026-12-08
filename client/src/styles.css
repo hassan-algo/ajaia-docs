@@ -577,3 +577,27 @@ button, a, input, select, [role='radio'] { touch-action: manipulation; }
 @media (max-width: 760px) {
   .theme-opt { height: var(--tap); }
 }
+
+/* Empty document: a "Start writing…" hint in the first (only) empty paragraph */
+.is-editable .prose > p:only-child:has(> br.ProseMirror-trailingBreak:only-child)::before {
+  content: 'Start writing…'; float: left; height: 0; color: var(--faint); pointer-events: none; }
+
+/* Phone document header: one compact row (back, title, save dot, presence, ⋯) */
+@media (max-width: 760px) {
+  .page { padding-top: 16px; }
+  .is-editable .docbar { min-height: 52px; padding: 4px 4px; }
+  .is-editable .title-wrap { display: flex; align-items: center; gap: 0; }
+  .is-editable .title-wrap .title-input { flex: 1 1 auto; min-width: 0; }
+  .is-editable .title-wrap .meta { flex: none; flex-wrap: nowrap; gap: 4px; padding: 0 2px; min-height: 0; }
+  .is-editable .title-wrap:has(.save.error) { flex-wrap: wrap; }
+  .is-editable .title-wrap:has(.save.error) .meta { width: 100%; padding: 0 7px; }
+  /* The status text stays in the accessibility tree; on screen it is a dot. */
+  .is-editable .meta .save:not(.error) { display: inline-grid; place-items: center; width: 24px; height: 24px; gap: 0; font-size: 0; }
+  .is-editable .meta .save:not(.error) .icon { display: none; }
+  .is-editable .meta .save:not(.error)::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+  .is-editable .meta .save.dirty::before { background: transparent; box-shadow: inset 0 0 0 1.5px currentColor; }
+  .is-editable .meta .save.saving { color: var(--accent-text); }
+  .is-editable .meta .save.saving::before { animation: save-pulse 1s ease-in-out infinite; }
+}
+@keyframes save-pulse { 50% { opacity: .3; } }
+@media (prefers-reduced-motion: reduce) { .meta .save.saving::before { animation: none; } }
