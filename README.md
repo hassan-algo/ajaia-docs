@@ -28,7 +28,7 @@ Pick an account on the sign-in screen, or switch accounts any time from the menu
 
 ## Run locally
 
-Requires Node 20+.
+Requires Node 22+ (sanitize-html pulls in an ES-module-only parser that needs `require(esm)`).
 
 ```bash
 npm install
