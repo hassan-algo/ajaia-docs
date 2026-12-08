@@ -15,7 +15,17 @@ if (!sessionSecret) {
   process.exit(1);
 }
 
-const db = createPool(databaseUrl);
+// DATABASE_URL=memory runs on an in-memory Postgres emulator (pg-mem, dev dependency):
+// handy for a quick local try-out and e2e tests. Data is lost on restart.
+let db;
+if (databaseUrl === 'memory') {
+  const { newDb } = await import('pg-mem');
+  const { Pool } = newDb().adapters.createPg();
+  db = new Pool();
+  console.warn('Using in-memory database: data will not persist.');
+} else {
+  db = createPool(databaseUrl);
+}
 await migrate(db);
 await seedWelcomeDoc(db);
 
