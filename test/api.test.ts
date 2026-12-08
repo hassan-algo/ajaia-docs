@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { createMemoryPool } from '../server/memdb.js';
-import { createApp } from '../server/app.js';
-import { migrate } from '../server/db.js';
+import { createMemoryPool } from '../server/memdb.ts';
+import { createApp } from '../server/app.ts';
+import { migrate } from '../server/db.ts';
 
 let server: Server;
 let base: string;

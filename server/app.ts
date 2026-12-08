@@ -6,9 +6,9 @@ import helmet from 'helmet';
 import { rateLimit } from 'express-rate-limit';
 import multer from 'multer';
 import { z } from 'zod';
-import { sanitizeDocHtml, importFileToHtml, IMPORT_TYPES, MAX_IMPORT_BYTES } from './content.js';
-import type { Db } from './db.js';
-import { EXPORT_FORMATS, exportFilename, toMarkdown, toHtml, toDocx } from './export.js';
+import { sanitizeDocHtml, importFileToHtml, IMPORT_TYPES, MAX_IMPORT_BYTES } from './content.ts';
+import type { Db } from './db.ts';
+import { EXPORT_FORMATS, exportFilename, toMarkdown, toHtml, toDocx } from './export.ts';
 
 export const LIMITS = { titleMax: 120, contentMaxBytes: 1_000_000 };
 const COOKIE = 'ajaia_session';

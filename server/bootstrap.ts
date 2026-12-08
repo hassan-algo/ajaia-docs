@@ -1,6 +1,6 @@
-import { createApp } from './app.js';
+import { createApp } from './app.ts';
 import type { Express } from 'express';
-import { createPool, migrate, seedWelcomeDoc, type Db } from './db.js';
+import { createPool, migrate, seedWelcomeDoc, type Db } from './db.ts';
 
 // Builds the app once per process (or per serverless instance). Schema setup is
 // idempotent (CREATE TABLE IF NOT EXISTS, seed ON CONFLICT DO NOTHING), so it is
@@ -19,7 +19,7 @@ export async function buildApp({ staticDir = null }: { staticDir?: string | null
   let db: Db;
   if (databaseUrl === 'memory') {
     // In-memory Postgres emulator (pg-mem, dev dependency) for quick local runs and e2e tests.
-    const { createMemoryPool } = await import('./memdb.js');
+    const { createMemoryPool } = await import('./memdb.ts');
     db = createMemoryPool();
     console.warn('Using in-memory database: data will not persist.');
   } else {

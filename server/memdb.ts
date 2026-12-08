@@ -1,6 +1,6 @@
 // In-memory Postgres emulator (pg-mem, dev dependency) for tests and quick local runs.
 import { newDb, DataType } from 'pg-mem';
-import type { Db } from './db.js';
+import type { Db } from './db.ts';
 
 export function createMemoryPool(): Db {
   const mem = newDb();

@@ -2,7 +2,7 @@
 // The static frontend in dist/ is served by Vercel's CDN.
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Express } from 'express';
-import { buildApp } from '../server/bootstrap.js';
+import { buildApp } from '../server/bootstrap.ts';
 
 let appPromise: Promise<Express> | undefined;
 export default async function handler(req: IncomingMessage, res: ServerResponse): Promise<void> {

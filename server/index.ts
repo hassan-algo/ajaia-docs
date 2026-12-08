@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { buildApp } from './bootstrap.js';
+import { buildApp } from './bootstrap.ts';
 
 // dist/ sits at the repo root: one level up from server/ (tsx), two from build/server/ (compiled).
 const here = path.dirname(fileURLToPath(import.meta.url));
