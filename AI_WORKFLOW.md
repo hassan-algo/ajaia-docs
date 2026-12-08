@@ -27,7 +27,7 @@
 ## How correctness was verified
 
 - `npm test`: 14 API tests (node:test with pg-mem). They cover auth (401, forged cookie), the **403 vs shared-user 200** path, view-only and revoke, validation, XSS sanitising, .md/.txt/.docx import with 413/415/422 errors, export, versioned saves with 409 conflicts, presence, and delete (owner 200, others 403, gone 404, a shared user removing it from their list).
-- `npm run test:e2e`: E2E_COUNT Playwright tests, run locally and in CI (see the README for the list). An earlier run against the live URL left test documents in the demo accounts; I deleted them through the app's API, and the suite now runs only against local or CI servers.
+- `npm run test:e2e`: 22 Playwright tests, run locally and in CI (see the README for the list). An earlier run against the live URL left test documents in the demo accounts; I deleted them through the app's API, and the suite now runs only against local or CI servers.
 - CI on GitHub Actions runs both suites, with e2e against a real Postgres 16.
 - Live checks: `/healthz`, CSP and HSTS headers present, and the seeded welcome document survived several redeploys (it was created on the first deploy).
 - Manual screenshot review at desktop and phone width.
