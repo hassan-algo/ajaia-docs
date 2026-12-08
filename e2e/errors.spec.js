@@ -5,7 +5,7 @@ import { test, expect } from '@playwright/test';
 async function signIn(page, name) {
   await page.goto('/');
   await page.getByRole('button', { name: new RegExp(name) }).click();
-  await expect(page.locator('#user-switch')).toBeVisible();
+  await expect(page.locator('.profile-btn')).toBeVisible();
 }
 
 async function notBlank(page) {
@@ -38,8 +38,9 @@ test('Carol opening a document not shared with her gets the no-access screen', a
   await page.getByRole('button', { name: 'New document', exact: true }).click();
   await expect(page).toHaveURL(/#\/doc\/\d+/);
   const url = page.url();
-  await page.locator('#user-switch').selectOption('carol@demo.com');
-  await expect(page.locator('#user-switch')).toHaveValue('carol@demo.com');
+  await page.locator('.profile-btn').click();
+  await page.getByRole('dialog', { name: 'Account' }).locator('[data-email="carol@demo.com"]').click();
+  await expect(page.locator('.profile-btn')).toHaveAttribute('data-email', 'carol@demo.com');
   await page.goto(url);
   await expect(page.getByRole('heading', { name: "This document hasn't been shared with you" })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Try again' })).toHaveCount(0);

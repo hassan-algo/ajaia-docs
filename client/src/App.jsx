@@ -1,6 +1,7 @@
 import { useCallback, useDeferredValue, useEffect, useRef, useState } from 'react';
 import { api, IMPORT_ACCEPT, IMPORT_HINT, MAX_IMPORT_BYTES } from './api.js';
 import DocPage from './DocPage.jsx';
+import ProfileMenu from './ProfileMenu.jsx';
 import { Avatar, Icon, timeAgo } from './ui.jsx';
 import { ErrorScreen, kindFor, StandaloneError, useOnline } from './errors.jsx';
 
@@ -518,24 +519,7 @@ export default function App() {
             <a className="brand" href="#/" aria-label="Ajaia Docs home">
               <span className="logo" aria-hidden="true" /> <span className="brand-name">Ajaia Docs</span>
             </a>
-            <div className="userbox">
-              <label className="muted small userbox-label" htmlFor="user-switch">
-                Signed in as
-              </label>
-              <span className="select-wrap">
-                <Avatar name={user.name} email={user.email} size="sm" />
-                <select id="user-switch" value={user.email} onChange={(e) => login(e.target.value)}>
-                  {users.map((u) => (
-                    <option key={u.email} value={u.email}>
-                      {u.name}
-                    </option>
-                  ))}
-                </select>
-              </span>
-              <button className="btn btn-ghost signout" onClick={logout} aria-label="Sign out">
-                <Icon name="logout" /> <span className="signout-text">Sign out</span>
-              </button>
-            </div>
+            <ProfileMenu user={user} users={users} onSwitch={login} onSignOut={logout} />
           </header>
           {!online && (
             <div className="offline-banner" role="status">

@@ -510,3 +510,27 @@ button, a, input, select, [role='radio'] { touch-action: manipulation; }
   .error-actions .btn { width: 100%; height: 48px; }
   .in-doc .offline-banner { top: 0; }
 }
+
+/* ---------- Profile menu (avatar in the top bar): account, switch account, sign out ---------- */
+.profile-btn { display: inline-flex; align-items: center; gap: 8px; height: 40px; max-width: 240px; padding: 0 10px 0 6px; border: 1px solid var(--line);
+  border-radius: 999px; background: var(--surface); color: var(--ink); font-size: 14px; font-weight: 550; cursor: pointer; }
+.profile-btn:hover, .profile-btn[aria-expanded='true'] { border-color: var(--line-strong); background: var(--soft); }
+.profile-btn .icon { color: var(--faint); }
+.profile-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.profile-menu { width: 300px; }
+.profile-head { display: flex; align-items: center; gap: 12px; padding: 10px 10px 12px; }
+.profile-head strong { color: var(--ink); font-size: 15px; }
+.profile-head .grow { display: grid; gap: 2px; }
+.profile-menu .sheet-group { border-top: 1px solid var(--line); }
+.profile-email { max-width: 130px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.profile-out { margin-top: 4px; }
+@media (max-width: 760px) {
+  .profile-btn { width: var(--tap); height: var(--tap); padding: 0; justify-content: center; border-color: transparent; background: transparent; }
+  .profile-btn .avatar { width: 34px; height: 34px; font-size: 14px; }
+  .profile-name, .profile-btn > .icon { display: none; }
+  .profile-menu.sheet { width: auto; z-index: 90; }
+  .profile .backdrop { z-index: 85; }
+  .profile-menu .menu-item { min-height: 52px; }
+  .profile-email { max-width: 150px; }
+}
+.topbar:has(.profile-menu) { z-index: 70; } /* lift the bar's stacking context above the tab bar while the menu is open */

@@ -3,13 +3,13 @@ import { test, expect } from '@playwright/test';
 async function signIn(page, name) {
   await page.goto('/');
   await page.getByRole('button', { name: new RegExp(name) }).click();
-  await expect(page.locator('#user-switch')).toBeVisible();
+  await expect(page.locator('.profile-btn')).toBeVisible();
 }
 
 async function switchUser(page, email) {
-  await page.locator('#user-switch').selectOption(email);
-  await expect(page.getByText(/Signed in as/).first()).toBeVisible();
-  await expect(page.locator('#user-switch')).toHaveValue(email);
+  await page.locator('.profile-btn').click();
+  await page.getByRole('dialog', { name: 'Account' }).locator(`[data-email="${email}"]`).click();
+  await expect(page.locator('.profile-btn')).toHaveAttribute('data-email', email);
 }
 
 function section(page, title) {
@@ -227,3 +227,35 @@ for (const [label, viewport] of [
     await expect(page.getByRole('button', { name: /^Bold/ })).toBeInViewport();
   });
 }
+
+test('profile menu: shows the account, switches account, Esc closes, signs out', async ({ page }) => {
+  await signIn(page, 'Alice Owner');
+  const btn = page.getByRole('button', { name: 'Account: Alice Owner' });
+  await btn.click();
+  const menu = page.getByRole('dialog', { name: 'Account' });
+  await expect(menu.getByText('alice@demo.com')).toBeVisible();
+  await expect(menu.locator('[data-email="bob@demo.com"]')).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(menu).toHaveCount(0);
+  await expect(btn).toBeFocused();
+  await switchUser(page, 'bob@demo.com');
+  await page.getByRole('button', { name: 'Account: Bob Collaborator' }).click();
+  await page.getByRole('dialog', { name: 'Account' }).getByRole('button', { name: 'Sign out' }).click();
+  await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Sign out' })).toHaveCount(0);
+});
+
+test.describe('phone profile sheet', () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
+  test('opens as a bottom sheet above the tab bar and signs out', async ({ page }) => {
+    await signIn(page, 'Alice Owner');
+    await page.getByRole('button', { name: 'Account: Alice Owner' }).click();
+    const sheet = page.getByRole('dialog', { name: 'Account' });
+    await expect(sheet).toHaveClass(/sheet/);
+    const out = sheet.getByRole('button', { name: 'Sign out' });
+    const box = await out.boundingBox();
+    expect(box.height).toBeGreaterThanOrEqual(44);
+    await out.click();
+    await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible();
+  });
+});
