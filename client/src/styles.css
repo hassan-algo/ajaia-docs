@@ -624,3 +624,22 @@ button, a, input, select, [role='radio'] { touch-action: manipulation; }
   .tool:hover:not(:disabled) { background: transparent; }
   .tool.is-active, .tool.is-active:hover:not(:disabled) { background: var(--accent-soft); }
 }
+
+/* delete + undo */
+.doc-grid > li { position: relative; }
+.card-menu-wrap { position: absolute; top: 8px; right: 8px; z-index: 2; }
+.card-more { width: 32px; height: 32px; border-radius: 50%; background: var(--surface); border: 1px solid var(--line); color: var(--muted, var(--faint)); }
+.card-more:hover, .card-more[aria-expanded='true'] { background: var(--hover); color: var(--ink); }
+.card-menu { min-width: 200px; top: calc(100% + 4px); }
+.card-menu .menu-item { width: 100%; border: 0; background: none; font: inherit; color: var(--danger); cursor: pointer; text-align: left; }
+.card-menu .menu-item:hover, .card-menu .menu-item:focus-visible { background: var(--danger-soft); }
+.modal-confirm { width: min(440px, calc(100% - 32px)); }
+.modal-confirm .modal-head p { margin-top: 6px; line-height: 1.5; }
+.btn-danger { background: var(--danger); border-color: var(--danger); color: #fff; }
+.btn-danger:hover { filter: brightness(1.08); }
+.toast-action { flex: none; min-height: 32px; padding: 0 10px; border: 0; border-radius: 4px; background: transparent; color: #9ec1ff;
+  font: inherit; font-weight: 600; cursor: pointer; }
+.toast-action:hover { background: rgba(255, 255, 255, .14); }
+@media (max-width: 760px) {
+  .doc-grid > li .doc-title { padding-right: 40px; }
+}

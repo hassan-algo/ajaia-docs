@@ -49,6 +49,9 @@ export const api = {
   heartbeat: (id) => request('POST', `/documents/${id}/presence`),
   leave: (id) => request('DELETE', `/documents/${id}/presence`),
   deleteDoc: (id) => request('DELETE', `/documents/${id}`),
+  leaveDoc: (id) => request('DELETE', `/documents/${id}/shares/me`), // shared user: remove from my list
+  // Page is closing: send a pending delete anyway (keepalive outlives the page). Best effort.
+  sendOnUnload: (method, path) => fetch(`/api${path}`, { method, credentials: 'same-origin', keepalive: true }).catch(() => {}),
   share: (id, email, role) => request('POST', `/documents/${id}/shares`, { email, role }),
   unshare: (id, userId) => request('DELETE', `/documents/${id}/shares/${userId}`),
   exportUrl: (id, format) => `/api/documents/${id}/export?format=${encodeURIComponent(format)}`,

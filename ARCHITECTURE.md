@@ -44,6 +44,12 @@ Near-real-time, built to fit serverless (no long-lived connections):
 
 **Next step: live co-editing.** Yjs + TipTap Collaboration (and CollaborationCaret for named cursors) over a hosted WebSocket service, because Vercel functions cannot hold sockets: Supabase Realtime (free) or a small Hocuspocus server. Access control would stay on our server: after `loadDocFor`, the API mints a short-lived JWT scoped to the channel `doc:<id>` and to the user's role, and the realtime service only admits clients with a valid token for that channel (on Supabase, private channels plus an RLS policy on `realtime.messages`). View-only users would receive updates with a read-only editor. The Yjs state would be stored in Postgres as the source of truth, with the HTML snapshot kept for lists, search and export; the first person to open a document seeds it from the stored HTML. The versioned saves above would remain the fallback when the socket is down.
 
+## Deleting documents
+
+- **Owner only.** `DELETE /api/documents/:id` goes through `loadDocFor(user, id, 'owner')`, so anyone else gets 403. It removes the document's shares and presence rows with it (the foreign keys also cascade), and the document is 404 afterwards for everyone.
+- **Remove from my list.** A shared user cannot delete someone else's document. `DELETE /api/documents/:id/shares/me` drops only their own share row; the owner and other collaborators keep it.
+- **Undo is a delayed delete.** After the confirm dialog, the client hides the document at once and shows an Undo toast; the request is sent only after about 5 seconds. Undo simply cancels the timer, so nothing has to be restored on the server and the schema needs no `deleted_at` filter on every query. If the page is closed during those seconds, the pending delete is sent with `fetch(..., { keepalive: true })`; if even that fails, the document survives, which is the safe way to fail. The cost: another tab can see the document for those few seconds.
+
 ## Code quality
 
 - **TypeScript, strict**, for `server/`, `api/` and the API tests (`tsconfig.json`). Request bodies are typed from the zod schemas (`z.infer<typeof schemas.updateDoc>` and so on), database rows have interfaces, and `req.user` is a typed module augmentation. Relative imports name the `.ts` file and `rewriteRelativeImportExtensions` turns them into `.js` on compile, which is what lets Vercel trace the server code from `api/index.ts`.

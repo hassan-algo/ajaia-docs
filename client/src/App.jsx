@@ -3,7 +3,7 @@ import { api, IMPORT_ACCEPT, IMPORT_HINT, MAX_IMPORT_BYTES } from './api.js';
 import DocPage from './DocPage.jsx';
 import ProfileMenu from './ProfileMenu.jsx';
 import ThemeSwitch from './ThemeSwitch.jsx';
-import { Avatar, Icon, timeAgo } from './ui.jsx';
+import { Avatar, Icon, timeAgo, useDismiss } from './ui.jsx';
 import { ErrorScreen, kindFor, StandaloneError, useOnline } from './errors.jsx';
 
 // Routes: "#/" (documents) and "#/doc/:id". Anything else, including a path other than "/", is not found.
@@ -22,6 +22,8 @@ function useHashRoute() {
   return m ? { docId: Number(m[1]), notFound: false } : { docId: null, notFound: true };
 }
 
+const UNDO_MS = 5000;
+
 export function go(path) {
   window.location.hash = path;
 }
@@ -32,6 +34,11 @@ function Toasts({ toasts, dismiss }) {
       {toasts.map((t) => (
         <div key={t.id} className={`toast toast-${t.kind}`}>
           <span className="grow">{t.text}</span>
+          {t.action && (
+            <button className="toast-action" onClick={() => (dismiss(t.id), t.action.onClick())}>
+              {t.action.label}
+            </button>
+          )}
           <button className="toast-x" onClick={() => dismiss(t.id)} aria-label="Dismiss notification">
             <Icon name="close" size={16} />
           </button>
@@ -91,7 +98,51 @@ function plainOwner(d) {
   return d.owner;
 }
 
-function DocCard({ d, shared }) {
+// The "..." button on a card: Delete for the owner, Remove from my list for a shared user.
+function CardMenu({ d, shared, onDelete }) {
+  const [open, setOpen] = useState(false);
+  const btn = useRef(null);
+  const menu = useRef(null);
+  const close = useCallback(() => setOpen(false), []);
+  useDismiss(open, [btn, menu], close);
+  useEffect(() => {
+    if (!open) return undefined;
+    menu.current?.querySelector('button')?.focus();
+    const onKey = (e) => e.key === 'Escape' && (setOpen(false), btn.current?.focus());
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [open]);
+  return (
+    <div className="card-menu-wrap">
+      <button
+        ref={btn}
+        type="button"
+        className="icon-btn card-more"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-label={`More actions for ${d.title}`}
+        onClick={() => setOpen((v) => !v)}
+      >
+        <Icon name="more" size={20} weight={3} />
+      </button>
+      {open && (
+        <div ref={menu} className="menu card-menu" role="menu" aria-label={`Actions for ${d.title}`}>
+          <button
+            type="button"
+            role="menuitem"
+            className="menu-item menu-danger"
+            onClick={() => (setOpen(false), onDelete({ id: d.id, title: d.title, shared }))}
+          >
+            <Icon name="trash" />
+            <span className="grow">{shared ? 'Remove from my list' : 'Delete'}</span>
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function DocCard({ d, shared, onDelete }) {
   const owner = plainOwner(d);
   const people = d.sharedWith || [];
   const snippet = (d.snippet || '').trim();
@@ -135,11 +186,12 @@ function DocCard({ d, shared }) {
           </span>
         </span>
       </a>
+      <CardMenu d={d} shared={shared} onDelete={onDelete} />
     </li>
   );
 }
 
-function Section({ id, title, docs, shared, empty, loading }) {
+function Section({ id, title, docs, shared, empty, loading, onDelete }) {
   return (
     <section className="doc-section" id={id} aria-labelledby={`${id}-h`}>
       <h2 id={`${id}-h`}>
@@ -169,11 +221,52 @@ function Section({ id, title, docs, shared, empty, loading }) {
       ) : (
         <ul className="doc-grid">
           {docs.map((d) => (
-            <DocCard key={d.id} d={d} shared={shared} />
+            <DocCard key={d.id} d={d} shared={shared} onDelete={onDelete} />
           ))}
         </ul>
       )}
     </section>
+  );
+}
+
+function ConfirmDelete({ target, onCancel, onConfirm }) {
+  const ref = useRef(null);
+  useEffect(() => {
+    const dlg = ref.current;
+    if (target && dlg && !dlg.open) dlg.showModal();
+    if (!target && dlg?.open) dlg.close();
+  }, [target]);
+  return (
+    <dialog
+      ref={ref}
+      className="modal modal-confirm"
+      aria-labelledby="confirm-h"
+      aria-describedby="confirm-p"
+      onCancel={(e) => (e.preventDefault(), onCancel())}
+    >
+      {target && (
+        <form method="dialog" className="modal-inner" onSubmit={(e) => (e.preventDefault(), onConfirm(target))}>
+          <div className="modal-head">
+            <div className="grow">
+              <h2 id="confirm-h">{target.shared ? 'Remove from your list?' : 'Delete this document?'}</h2>
+              <p id="confirm-p" className="muted">
+                {target.shared
+                  ? `“${target.title}” stays with its owner. To see it again, ask them to share it with you.`
+                  : `“${target.title}” is deleted for you and everyone it is shared with. You can undo for a few seconds.`}
+              </p>
+            </div>
+          </div>
+          <div className="modal-actions">
+            <button type="button" className="btn" onClick={onCancel}>
+              Cancel
+            </button>
+            <button type="submit" className="btn btn-danger" autoFocus>
+              {target.shared ? 'Remove' : 'Delete'}
+            </button>
+          </div>
+        </form>
+      )}
+    </dialog>
   );
 }
 
@@ -243,7 +336,7 @@ function matches(d, q) {
   return `${d.title} ${d.snippet || ''}`.toLowerCase().includes(q);
 }
 
-function DocList({ lists, loading, listError, onRetry, onCreate, onPickFile, busy, tab, setTab }) {
+function DocList({ lists, loading, listError, onRetry, onCreate, onPickFile, busy, tab, setTab, onDelete }) {
   const [query, setQuery] = useState('');
   const q = useDeferredValue(query.trim().toLowerCase());
   const owned = q ? lists.owned.filter((d) => matches(d, q)) : lists.owned;
@@ -289,6 +382,7 @@ function DocList({ lists, loading, listError, onRetry, onCreate, onPickFile, bus
         title="My documents"
         docs={owned}
         loading={loading}
+        onDelete={onDelete}
         empty={
           q ? noHit('your documents') : <>
             <strong>No documents yet</strong>
@@ -305,6 +399,7 @@ function DocList({ lists, loading, listError, onRetry, onCreate, onPickFile, bus
         docs={shared}
         shared
         loading={loading}
+        onDelete={onDelete}
         empty={
           q ? noHit('shared documents') : <>
             <strong>Nothing shared with you yet</strong>
@@ -354,10 +449,72 @@ export default function App() {
   const [newVersion, setNewVersion] = useState(false);
   const fileRef = useRef(null);
 
-  const toast = useCallback((text, kind = 'info') => {
+  const toast = useCallback((text, kind = 'info', { action, ms } = {}) => {
     const id = Math.random().toString(36).slice(2);
-    setToasts((t) => [...t, { id, text, kind }]);
-    setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), kind === 'error' ? 6000 : 4000);
+    setToasts((t) => [...t, { id, text, kind, action }]);
+    setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), ms ?? (kind === 'error' ? 6000 : 4000));
+  }, []);
+
+  // Delete with Undo: confirm, hide the document at once, and send the request only after UNDO_MS.
+  // Undo cancels the timer. Switching account, signing out or closing the page sends pending deletes first.
+  const [confirmTarget, setConfirmTarget] = useState(null);
+  const [hidden, setHidden] = useState(() => new Set());
+  const pendingDeletes = useRef(new Map()); // id -> { timer, target }
+  const unhide = (id) => setHidden((h) => new Set([...h].filter((x) => x !== id)));
+  const deletePath = (t) => (t.shared ? `/documents/${t.id}/shares/me` : `/documents/${t.id}`);
+
+  const commitDelete = useCallback(
+    async (target) => {
+      pendingDeletes.current.delete(target.id);
+      try {
+        await (target.shared ? api.leaveDoc(target.id) : api.deleteDoc(target.id));
+        setLists((l) => ({ owned: l.owned.filter((d) => d.id !== target.id), shared: l.shared.filter((d) => d.id !== target.id) }));
+      } catch (e) {
+        if (e.status === 404) return; // already gone
+        unhide(target.id);
+        toast(`Couldn't ${target.shared ? 'remove' : 'delete'} “${target.title}”. ${e.message}`, 'error');
+      }
+    },
+    [toast],
+  );
+
+  function confirmDelete(target) {
+    setConfirmTarget(null);
+    setHidden((h) => new Set(h).add(target.id));
+    if (docId === target.id) go('/');
+    const timer = setTimeout(() => commitDelete(target), UNDO_MS);
+    pendingDeletes.current.set(target.id, { timer, target });
+    toast(target.shared ? `Removed “${target.title}” from your list` : `Deleted “${target.title}”`, 'info', {
+      ms: UNDO_MS,
+      action: {
+        label: 'Undo',
+        onClick: () => {
+          const p = pendingDeletes.current.get(target.id);
+          if (!p) return;
+          clearTimeout(p.timer);
+          pendingDeletes.current.delete(target.id);
+          unhide(target.id);
+        },
+      },
+    });
+  }
+
+  const flushDeletes = useCallback(async () => {
+    const all = [...pendingDeletes.current.values()];
+    all.forEach((p) => clearTimeout(p.timer));
+    await Promise.all(all.map((p) => commitDelete(p.target)));
+  }, [commitDelete]);
+
+  useEffect(() => {
+    const onHide = () => {
+      for (const { timer, target } of pendingDeletes.current.values()) {
+        clearTimeout(timer);
+        api.sendOnUnload('DELETE', deletePath(target));
+      }
+      pendingDeletes.current.clear();
+    };
+    window.addEventListener('pagehide', onHide);
+    return () => window.removeEventListener('pagehide', onHide);
   }, []);
 
   useEffect(() => {
@@ -424,6 +581,7 @@ export default function App() {
   }
 
   async function login(email) {
+    await flushDeletes();
     try {
       const r = await api.login(email);
       setLoading(true);
@@ -438,6 +596,7 @@ export default function App() {
   }
 
   async function logout() {
+    await flushDeletes();
     await api.logout().catch(() => {});
     setUser(null);
     go('/');
@@ -533,11 +692,22 @@ export default function App() {
           {notFound ? (
             <ErrorScreen kind="not-found" />
           ) : docId ? (
-            <DocPage key={`${docId}-${user.id}`} id={docId} user={user} users={users} toast={toast} />
+            <DocPage
+              key={`${docId}-${user.id}`}
+              id={docId}
+              user={user}
+              users={users}
+              toast={toast}
+              onDelete={setConfirmTarget}
+            />
           ) : (
             <DocList
-              lists={lists}
+              lists={{
+                owned: lists.owned.filter((d) => !hidden.has(d.id)),
+                shared: lists.shared.filter((d) => !hidden.has(d.id)),
+              }}
               loading={loading}
+              onDelete={setConfirmTarget}
               listError={listError}
               onRetry={retryList}
               onCreate={create}
@@ -558,6 +728,7 @@ export default function App() {
               if (f) pickFile(f);
             }}
           />
+          <ConfirmDelete target={confirmTarget} onCancel={() => setConfirmTarget(null)} onConfirm={confirmDelete} />
           <ImportPreview preview={preview} busy={busy} onCancel={() => setPreview(null)} onConfirm={() => upload(preview.file)} />
         </div>
       )}

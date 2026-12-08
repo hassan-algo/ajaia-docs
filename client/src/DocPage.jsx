@@ -360,14 +360,12 @@ function MoreSheet({ doc, isOwner, onFind, onShare, onDelete }) {
             </a>
           ))}
         </div>
-        {isOwner && (
-          <div className="sheet-group">
-            <button type="button" className="menu-item menu-danger" onClick={act(onDelete)}>
-              <Icon name="trash" />
-              <span className="grow">Delete document</span>
-            </button>
-          </div>
-        )}
+        <div className="sheet-group">
+          <button type="button" className="menu-item menu-danger" onClick={act(onDelete)}>
+            <Icon name="trash" />
+            <span className="grow">{isOwner ? 'Delete document' : 'Remove from my list'}</span>
+          </button>
+        </div>
       </Sheet>
     </>
   );
@@ -493,7 +491,7 @@ function SharePanel({ doc, users, user, toast, onShares, onClose }) {
   );
 }
 
-export default function DocPage({ id, user, users, toast }) {
+export default function DocPage({ id, user, users, toast, onDelete }) {
   const mobile = useMedia(MOBILE);
   const [doc, setDoc] = useState(null);
   const [error, setError] = useState(null);
@@ -686,16 +684,9 @@ export default function DocPage({ id, user, users, toast }) {
   const isOwner = doc.role === 'owner';
   const editable = doc.role !== 'view';
 
-  async function remove() {
-    if (!window.confirm(`Delete “${doc.title}”? This can't be undone.`)) return;
-    try {
-      await api.deleteDoc(doc.id);
-      pending.current = {};
-      toast(`Deleted “${doc.title}”`);
-      window.location.hash = '/';
-    } catch (e) {
-      toast(`Couldn't delete. ${e.message}`, 'error');
-    }
+  // App asks to confirm, goes back to the list and offers Undo; unsaved edits still flush on unmount.
+  function remove() {
+    onDelete({ id: doc.id, title: title.trim() || doc.title, shared: !isOwner });
   }
 
   return (
@@ -762,16 +753,14 @@ export default function DocPage({ id, user, users, toast }) {
             <Icon name="search" />
           </button>
           <DownloadMenu doc={{ ...doc, title }} mobile={mobile} />
-          {isOwner && (
-            <button
-              className="btn btn-quiet btn-danger-quiet"
-              onClick={remove}
-              aria-label="Delete document"
-              title="Delete document"
-            >
-              <Icon name="trash" />
-            </button>
-          )}
+          <button
+            className="btn btn-quiet btn-danger-quiet"
+            onClick={remove}
+            aria-label={isOwner ? 'Delete document' : 'Remove from my list'}
+            title={isOwner ? 'Delete document' : 'Remove from my list'}
+          >
+            <Icon name="trash" />
+          </button>
           {isOwner && (
             <button className="btn btn-primary share-btn" onClick={() => setShowShare((v) => !v)} aria-expanded={showShare}>
               <Icon name="share" /> Share{doc.shares?.length ? <span className="pill">{doc.shares.length}</span> : null}
