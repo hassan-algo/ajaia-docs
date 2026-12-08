@@ -25,6 +25,14 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      - name: Typecheck (tsc --noEmit, strict)
+        run: npm run typecheck
+      - name: Lint (ESLint)
+        run: npm run lint
+      - name: Format check (Prettier)
+        run: npm run format:check
+      - name: Compile server (tsc build)
+        run: npm run build:server
       - name: API tests (node:test + in-memory Postgres)
         run: npm test
       - name: Build frontend
