@@ -534,3 +534,31 @@ button, a, input, select, [role='radio'] { touch-action: manipulation; }
   .profile-email { max-width: 150px; }
 }
 .topbar:has(.profile-menu) { z-index: 70; } /* lift the bar's stacking context above the tab bar while the menu is open */
+
+/* ---------- Presence and conflicts ---------- */
+.editing-now { display: inline-flex; align-items: center; gap: 6px; color: var(--success); font-size: 13px; }
+.editing-now .avatar-stack { display: inline-flex; }
+.editing-avatar { position: relative; display: inline-flex; border-radius: 50%; box-shadow: 0 0 0 2px var(--surface); }
+.editing-avatar + .editing-avatar { margin-left: -6px; }
+.editing-avatar::after { content: ''; position: absolute; right: -1px; bottom: -1px; width: 7px; height: 7px; border-radius: 50%;
+  background: var(--success); box-shadow: 0 0 0 1.5px var(--surface); }
+.collab-note { display: flex; align-items: center; gap: 8px; max-width: 816px; margin: 0 auto 10px; padding: 6px 8px 6px 12px;
+  border-radius: var(--r-sm); background: var(--accent-soft); color: var(--accent-text); font-size: 13px; }
+.collab-note strong { font-weight: 650; }
+.collab-x { width: 28px; height: 28px; color: inherit; }
+.conflict-banner { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; max-width: 816px; margin: 0 auto 12px; padding: 12px 14px;
+  border: 1px solid #e8c36a; border-radius: var(--r); background: #fff8e6; color: var(--body); }
+.conflict-banner strong { display: block; color: var(--ink); font-size: 14px; }
+.conflict-banner .muted { font-size: 13px; }
+.conflict-icon { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 10px; background: #fdecc0; color: #8a5a00; flex: none; }
+.conflict-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+@media (prefers-color-scheme: dark) {
+  .conflict-banner { background: #2b2417; border-color: #6b5420; }
+  .conflict-icon { background: #3d3119; color: #f0c766; }
+}
+@media (max-width: 760px) {
+  .editing-label { display: none; }
+  .conflict-banner { margin: 0 0 10px; }
+  .conflict-actions { width: 100%; display: grid; grid-template-columns: 1fr 1fr; }
+  .conflict-actions .btn-quiet { grid-column: 1 / -1; }
+}
