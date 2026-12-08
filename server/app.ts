@@ -16,11 +16,15 @@ const COOKIE = 'ajaia_session';
 // ---------- small helpers ----------
 class HttpError extends Error {
   readonly status: number;
-  constructor(status: number, message: string) {
+  readonly extra: Record<string, unknown> | undefined;
+  constructor(status: number, message: string, extra?: Record<string, unknown>) {
     super(message);
     this.status = status;
+    this.extra = extra;
   }
 }
+
+export const PRESENCE_WINDOW_MS = 30_000;
 
 function parse<S extends z.ZodType>(schema: S, data: unknown): z.output<S> {
   const r = schema.safeParse(data);
@@ -46,7 +50,12 @@ const schemas = {
   login: z.object({ email: z.string().trim().toLowerCase().email('Enter a valid email') }),
   createDoc: z.object({ title: titleSchema.optional(), content: contentSchema.optional() }).strict(),
   updateDoc: z
-    .object({ title: titleSchema.optional(), content: contentSchema.optional() })
+    .object({
+      title: titleSchema.optional(),
+      content: contentSchema.optional(),
+      // The version the edit was based on. When given, a newer saved version means a conflict (409).
+      baseVersion: z.number({ error: 'baseVersion must be a number' }).int().positive().optional(),
+    })
     .strict()
     .refine((o) => o.title !== undefined || o.content !== undefined, 'Nothing to update'),
   share: z
@@ -78,6 +87,9 @@ interface DocRow {
   updated_at: Date;
   owner_email: string;
   owner_name: string;
+  version: number;
+  updated_by_email: string | null;
+  updated_by_name: string | null;
 }
 interface ShareRow {
   user_id: number;
@@ -245,8 +257,10 @@ export function createApp({ db, sessionSecret, isProd = false, staticDir = null,
     const id = parse(idSchema, rawId);
     const doc = (
       await db.query<DocRow>(
-        `SELECT d.id, d.title, d.content, d.owner_id, d.created_at, d.updated_at, u.email AS owner_email, u.name AS owner_name
-         FROM documents d JOIN users u ON u.id = d.owner_id WHERE d.id = $1`,
+        `SELECT d.id, d.title, d.content, d.owner_id, d.created_at, d.updated_at, d.version,
+                u.email AS owner_email, u.name AS owner_name, ub.email AS updated_by_email, ub.name AS updated_by_name
+         FROM documents d JOIN users u ON u.id = d.owner_id LEFT JOIN users ub ON ub.id = d.updated_by
+         WHERE d.id = $1`,
         [id],
       )
     ).rows[0];
@@ -282,8 +296,16 @@ export function createApp({ db, sessionSecret, isProd = false, staticDir = null,
       owner: { email: doc.owner_email, name: doc.owner_name },
       role,
       createdAt: doc.created_at,
-      updatedAt: doc.updated_at,
+      ...versionOf(doc),
       ...(shares ? { shares } : {}),
+    };
+  }
+
+  function versionOf(doc: DocRow) {
+    return {
+      version: doc.version,
+      updatedAt: doc.updated_at,
+      updatedBy: doc.updated_by_email ? { name: doc.updated_by_name, email: doc.updated_by_email } : null,
     };
   }
 
@@ -365,17 +387,60 @@ export function createApp({ db, sessionSecret, isProd = false, staticDir = null,
   });
 
   api.patch('/documents/:id', requireUser, async (req, res) => {
-    const { doc } = await loadDocFor(currentUser(req), req.params.id, 'edit');
+    const user = currentUser(req);
+    const { doc } = await loadDocFor(user, req.params.id, 'edit');
     const body: UpdateDocBody = parse(schemas.updateDoc, req.body ?? {});
     const title = body.title ?? doc.title;
     const content = body.content !== undefined ? sanitizeDocHtml(body.content) : doc.content;
+    // Optimistic concurrency: the WHERE on version makes check-and-write one atomic statement,
+    // so two saves based on the same version cannot both succeed.
+    const base = body.baseVersion;
     const row = (
-      await db.query<{ updated_at: Date }>(
-        'UPDATE documents SET title = $1, content = $2, updated_at = NOW() WHERE id = $3 RETURNING updated_at',
-        [title, content, doc.id],
+      await db.query<{ updated_at: Date; version: number }>(
+        `UPDATE documents SET title = $1, content = $2, updated_at = NOW(), version = version + 1, updated_by = $4
+         WHERE id = $3 ${base !== undefined ? 'AND version = $5' : ''} RETURNING updated_at, version`,
+        base !== undefined ? [title, content, doc.id, user.id, base] : [title, content, doc.id, user.id],
       )
     ).rows[0];
-    res.json({ ok: true, updatedAt: row.updated_at, title });
+    if (!row) {
+      const { doc: latest } = await loadDocFor(user, doc.id, 'read');
+      throw new HttpError(409, 'Someone else saved this document while you were editing', {
+        latest: { title: latest.title, content: latest.content, ...versionOf(latest) },
+      });
+    }
+    res.json({ ok: true, updatedAt: row.updated_at, title, version: row.version });
+  });
+
+  // Cheap poll: has anyone saved since my version?
+  api.get('/documents/:id/version', requireUser, async (req, res) => {
+    const { doc } = await loadDocFor(currentUser(req), req.params.id, 'read');
+    res.json(versionOf(doc));
+  });
+
+  // Presence heartbeat: marks me as having the document open and returns the others seen recently,
+  // plus the current version so one call per tick serves both presence and change polling.
+  api.post('/documents/:id/presence', requireUser, async (req, res) => {
+    const user = currentUser(req);
+    const { doc } = await loadDocFor(user, req.params.id, 'read');
+    await db.query(
+      `INSERT INTO doc_presence (document_id, user_id, last_seen) VALUES ($1, $2, NOW())
+       ON CONFLICT (document_id, user_id) DO UPDATE SET last_seen = NOW()`,
+      [doc.id, user.id],
+    );
+    const { rows } = await db.query<{ name: string; email: string }>(
+      `SELECT u.name, u.email FROM doc_presence p JOIN users u ON u.id = p.user_id
+       WHERE p.document_id = $1 AND p.user_id <> $2 AND p.last_seen > $3 ORDER BY u.name`,
+      [doc.id, user.id, new Date(Date.now() - PRESENCE_WINDOW_MS)],
+    );
+    res.json({ editors: rows, ...versionOf(doc) });
+  });
+
+  // Leaving the document: drop my presence at once instead of waiting for it to expire.
+  api.delete('/documents/:id/presence', requireUser, async (req, res) => {
+    const user = currentUser(req);
+    const { doc } = await loadDocFor(user, req.params.id, 'read');
+    await db.query('DELETE FROM doc_presence WHERE document_id = $1 AND user_id = $2', [doc.id, user.id]);
+    res.json({ ok: true });
   });
 
   // Download: same read check as opening the document.
@@ -401,6 +466,7 @@ export function createApp({ db, sessionSecret, isProd = false, staticDir = null,
   api.delete('/documents/:id', requireUser, async (req, res) => {
     const { doc } = await loadDocFor(currentUser(req), req.params.id, 'owner');
     await db.query('DELETE FROM shares WHERE document_id = $1', [doc.id]);
+    await db.query('DELETE FROM doc_presence WHERE document_id = $1', [doc.id]);
     await db.query('DELETE FROM documents WHERE id = $1', [doc.id]);
     res.json({ ok: true });
   });
@@ -488,7 +554,7 @@ export function createApp({ db, sessionSecret, isProd = false, staticDir = null,
       return;
     }
     if (err instanceof HttpError) {
-      res.status(err.status).json({ error: err.message, requestId });
+      res.status(err.status).json({ error: err.message, requestId, ...err.extra });
       return;
     }
     console.error(`[${requestId}]`, err);

@@ -37,6 +37,16 @@ export async function migrate(db: Db): Promise<void> {
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     PRIMARY KEY (document_id, user_id)
   )`);
+  // Concurrent editing: every save bumps version; a save based on an older version is refused (409).
+  await db.query('ALTER TABLE documents ADD COLUMN IF NOT EXISTS version INTEGER NOT NULL DEFAULT 1');
+  await db.query('ALTER TABLE documents ADD COLUMN IF NOT EXISTS updated_by INTEGER REFERENCES users(id)');
+  // Presence: who has the document open (heartbeat every few seconds).
+  await db.query(`CREATE TABLE IF NOT EXISTS doc_presence (
+    document_id INTEGER NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    last_seen TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (document_id, user_id)
+  )`);
   for (const u of SEED_USERS) {
     await db.query('INSERT INTO users (email, name) VALUES ($1, $2) ON CONFLICT (email) DO NOTHING', [u.email, u.name]);
   }

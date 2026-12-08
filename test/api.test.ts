@@ -271,3 +271,55 @@ test('rate limiting answers 429 with a JSON error', async () => {
     limited.close();
   }
 });
+
+test('concurrent edits: a save based on a stale version gets 409 with the latest; nothing is lost', async () => {
+  const alice = client(await login('alice@demo.com'));
+  const bob = client(await login('bob@demo.com'));
+  const { body } = await alice('POST', '/documents', { title: 'Shared', content: '<p>v1</p>' });
+  const id = body.document.id;
+  assert.equal(body.document.version, 1);
+  await alice('POST', `/documents/${id}/shares`, { email: 'bob@demo.com', role: 'edit' });
+
+  // Both start from version 1. Bob saves first.
+  const bobSave = await bob('PATCH', `/documents/${id}`, { content: '<p>bob</p>', baseVersion: 1 });
+  assert.equal(bobSave.status, 200);
+  assert.equal(bobSave.body.version, 2);
+
+  // Alice's save is based on version 1: refused, and she gets Bob's text to resolve with.
+  const stale = await alice('PATCH', `/documents/${id}`, { content: '<p>alice</p>', baseVersion: 1 });
+  assert.equal(stale.status, 409);
+  assert.equal(stale.body.latest.version, 2);
+  assert.equal(stale.body.latest.content, '<p>bob</p>');
+  assert.equal(stale.body.latest.updatedBy.name, 'Bob Collaborator');
+  assert.equal((await alice('GET', `/documents/${id}`)).body.document.content, '<p>bob</p>');
+
+  // "Keep mine": retry on the latest version.
+  const keep = await alice('PATCH', `/documents/${id}`, { content: '<p>alice</p>', baseVersion: 2 });
+  assert.equal(keep.status, 200);
+  assert.equal(keep.body.version, 3);
+  const v = await bob('GET', `/documents/${id}/version`);
+  assert.deepEqual([v.body.version, v.body.updatedBy.email], [3, 'alice@demo.com']);
+});
+
+test('presence: editors see each other; outsiders get 403', async () => {
+  const alice = client(await login('alice@demo.com'));
+  const bob = client(await login('bob@demo.com'));
+  const carol = client(await login('carol@demo.com'));
+  const { body } = await alice('POST', '/documents', { title: 'Presence' });
+  const id = body.document.id;
+  await alice('POST', `/documents/${id}/shares`, { email: 'bob@demo.com', role: 'view' });
+
+  assert.deepEqual((await alice('POST', `/documents/${id}/presence`)).body.editors, []);
+  const bobBeat = await bob('POST', `/documents/${id}/presence`);
+  assert.equal(bobBeat.status, 200);
+  assert.deepEqual(bobBeat.body.editors, [{ name: 'Alice Owner', email: 'alice@demo.com' }]);
+  assert.equal(bobBeat.body.version, 1);
+  const aliceBeat = await alice('POST', `/documents/${id}/presence`);
+  assert.deepEqual(aliceBeat.body.editors, [{ name: 'Bob Collaborator', email: 'bob@demo.com' }]);
+
+  assert.equal((await carol('POST', `/documents/${id}/presence`)).status, 403);
+  assert.equal((await carol('GET', `/documents/${id}/version`)).status, 403);
+
+  assert.equal((await bob('DELETE', `/documents/${id}/presence`)).status, 200);
+  assert.deepEqual((await alice('POST', `/documents/${id}/presence`)).body.editors, []);
+});
