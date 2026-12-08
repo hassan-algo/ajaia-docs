@@ -11,7 +11,7 @@
 
 ## Included
 - Source code (React + TipTap frontend, Express API, Postgres): `client/`, `server/`, `api/`
-- Tests: `test/api.test.js` (8 API tests), `e2e/docs.spec.js` (3 Playwright tests), CI in `.github/workflows/ci.yml`
+- Tests: `test/api.test.ts` (12 API tests), `e2e/*.spec.js` (Playwright, incl. a two-browser collaboration test), CI in `.github/workflows/ci.yml` (typecheck, lint, format check, tests)
 - README.md (setup, features, security, trade-offs), ARCHITECTURE.md, AI_WORKFLOW.md, this file, VIDEO_URL.txt
 - Screenshots: `docs/screenshots/` (desktop and phone)
 - Sample import files: `samples/` (.md, .txt, .docx)
@@ -27,12 +27,12 @@
 
 ## Incomplete / known limits
 - Mock login (seeded accounts), not real authentication
-- No real-time co-editing: the last save wins
+- Co-editing is near-real-time (versioned saves, 409 conflicts, presence, 5 s sync), not keystroke-live
 - No version history
 - In-memory rate limiting (per serverless instance)
 
 ## Next 2-4 hours
-1. Real-time collaboration: Yjs + TipTap Collaboration over a WebSocket provider, with presence
+1. Live co-editing: Yjs + TipTap Collaboration over a hosted WebSocket provider, with named cursors
 2. Version history (snapshot on save, restore) and PDF export
 3. Real auth (magic link or OAuth) on the same session layer
-4. TypeScript strict + ESLint, plus a shared rate-limit store
+4. TypeScript for the React client (server is strict TS with ESLint), plus a shared rate-limit store

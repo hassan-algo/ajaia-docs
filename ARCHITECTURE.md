@@ -5,16 +5,17 @@
    │  hash routes: #/ (lists)  #/doc/:id (editor)
    │  fetch /api/* with an httpOnly session cookie
    ▼
- Express 5 app (server/app.js)  ── one codebase, two entry points:
-   │    api/index.js     → Vercel serverless function (production)
-   │    server/index.js  → long-running Node server (local / any host)
+ Express 5 app (server/app.ts, TypeScript strict)  ── one codebase, two entry points:
+   │    api/index.ts     → Vercel serverless function (production, compiled by Vercel)
+   │    server/index.ts  → long-running Node server (tsx in dev, tsc build for npm start)
    │  helmet CSP · rate limit · zod validation · sanitize-html · multer (memory, 1 MB)
    │  loadDocFor(user, id, need)  ← the single access-control gate
    ▼
  Postgres (Neon free tier in production, pg-mem in tests)
    users(id, email, name)
-   documents(id, owner_id → users, title, content HTML, created_at, updated_at)
+   documents(id, owner_id → users, title, content HTML, version, updated_by → users, created_at, updated_at)
    shares(document_id → documents ON DELETE CASCADE, user_id → users, role 'edit'|'view')
+   doc_presence(document_id → documents, user_id → users, last_seen)
 ```
 
 ## What I prioritised, and why
@@ -32,8 +33,25 @@
 - **Hash routing.** Deep links work without server rewrites on any static host.
 - **Deploy target.** Render was the first choice (a free web service plus Postgres). Its Blueprint and even its free Postgres asked for a card, so I moved to Vercel Hobby plus Neon, both free with no card. The Express app needed only a 15-line serverless wrapper.
 
+## Several editors on one document
+
+Near-real-time, built to fit serverless (no long-lived connections):
+
+- **Versioned saves.** `documents.version` goes up on every save. Autosave sends `baseVersion`; the server runs `UPDATE ... WHERE id = $1 AND version = $2`, so check and write are one atomic statement. If someone saved first, the answer is **409** with the latest title, content, version and who saved it. Nothing is overwritten silently.
+- **Presence and sync.** An open document sends a heartbeat every 5 seconds (`POST /api/documents/:id/presence`, access-checked through `loadDocFor` like every other route). It upserts `doc_presence` and returns the others seen in the last 30 seconds plus the current version, so one request serves both presence and change polling. Leaving the page deletes the row.
+- **In the editor.** If the version moved on and this tab has nothing unsaved, the new content is loaded in place (the caret is kept where possible) with "Updated by Bob just now". If both changed, the 409 shows a banner: **Keep mine** (save again on top of their version), **Use theirs**, or **Copy mine to a new doc**. View-only users get updates too.
+- **Cost:** 12 requests a minute per open tab, well under the 300/min rate limit.
+
+**Next step: live co-editing.** Yjs + TipTap Collaboration (and CollaborationCaret for named cursors) over a hosted WebSocket service, because Vercel functions cannot hold sockets: Supabase Realtime (free) or a small Hocuspocus server. Access control would stay on our server: after `loadDocFor`, the API mints a short-lived JWT scoped to the channel `doc:<id>` and to the user's role, and the realtime service only admits clients with a valid token for that channel (on Supabase, private channels plus an RLS policy on `realtime.messages`). View-only users would receive updates with a read-only editor. The Yjs state would be stored in Postgres as the source of truth, with the HTML snapshot kept for lists, search and export; the first person to open a document seeds it from the stored HTML. The versioned saves above would remain the fallback when the socket is down.
+
+## Code quality
+
+- **TypeScript, strict**, for `server/`, `api/` and the API tests (`tsconfig.json`). Request bodies are typed from the zod schemas (`z.infer<typeof schemas.updateDoc>` and so on), database rows have interfaces, and `req.user` is a typed module augmentation. Relative imports name the `.ts` file and `rewriteRelativeImportExtensions` turns them into `.js` on compile, which is what lets Vercel trace the server code from `api/index.ts`.
+- **ESLint** (flat config): typescript-eslint's type-aware recommended rules on the TypeScript, react-hooks rules on the React client. **Prettier** for formatting. CI runs typecheck, lint, format check and a server compile before the API and e2e tests.
+- The React client is still JavaScript; it is linted but not type-checked.
+
 ## What I cut
 
-- Real-time collaborative editing (CRDT/WebSockets), comments, presence.
-- Real authentication; version history; export.
-- TypeScript and linting setup.
+- Live keystroke-level co-editing and named cursors (see above), comments.
+- Real authentication; version history.
+- TypeScript for the React client (the server is TypeScript).

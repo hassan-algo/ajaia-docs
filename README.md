@@ -27,6 +27,7 @@ Pick an account on the sign-in screen, or switch accounts any time from the menu
 - **Export:** download any document you can read as **Markdown, HTML or Word (.docx)** (`GET /api/documents/:id/export?format=md|html|docx`, same access check; the filename comes from the title).
 - **Search:** `GET /api/documents?q=` does a case-insensitive literal match on title and text, only within documents you can access.
 - **Persistence:** documents (stored as sanitised HTML) and shares are kept in Postgres, so they survive refreshes, restarts and redeploys.
+- **Several people on one document (near-real-time):** every save carries the version it was based on, and a save based on an older version is refused with a 409, so nobody's work is overwritten silently. Open tabs sync every 5 seconds: you see who else has the document open ("Bob is editing"), an idle tab loads someone else's saved changes in place ("Updated by Bob just now"), and if you both changed it you get a calm banner: **Keep mine**, **Use theirs** or **Copy mine to a new doc**. This is not keystroke-level co-editing; see Trade-offs.
 
 ## Run locally
 
@@ -34,7 +35,7 @@ Requires Node 22+ (sanitize-html pulls in an ES-module-only parser that needs `r
 
 ```bash
 npm install
-npm run build                          # build the frontend into dist/
+npm run build && npm run build:server  # frontend into dist/, server (TypeScript) compiled into build/
 DATABASE_URL=memory npm start          # quick try-out: in-memory Postgres emulator, data resets on restart
 # or, with a real Postgres:
 DATABASE_URL=postgres://user:pass@localhost:5432/ajaia SESSION_SECRET=$(openssl rand -hex 32) npm start
@@ -42,7 +43,7 @@ DATABASE_URL=postgres://user:pass@localhost:5432/ajaia SESSION_SECRET=$(openssl 
 
 Open http://localhost:3000. Tables and demo users are created automatically on first start (the setup is idempotent).
 
-For frontend hot reload, run `DATABASE_URL=memory npm start` in one terminal and `npx vite` in another, then open the Vite URL. It proxies `/api` to port 3000.
+For development, `DATABASE_URL=memory npm run dev` runs the TypeScript server with `tsx watch` plus Vite (open the Vite URL; it proxies `/api` to port 3000).
 
 | Env var | Required | Notes |
 |---|---|---|
@@ -50,15 +51,27 @@ For frontend hot reload, run `DATABASE_URL=memory npm start` in one terminal and
 | `SESSION_SECRET` | yes, except with `DATABASE_URL=memory` | HMAC key for the session cookie, at least 32 characters |
 | `PORT` | no | Defaults to 3000 |
 
+## Code quality
+
+The server, the Vercel function and the API tests are **TypeScript with `strict: true`**. Request bodies are typed from the same zod schemas that validate them (`z.infer`), and database rows have their own types. The React client is still JavaScript (JSX), but it is linted.
+
+```bash
+npm run typecheck     # tsc --noEmit, strict
+npm run lint          # ESLint flat config: typescript-eslint (type-aware) on server/api/tests, react-hooks on the client
+npm run format:check  # Prettier (server, api, tests, configs)
+```
+
+CI runs typecheck, lint, format check and a server compile before the tests.
+
 ## Tests
 
 ```bash
-npm test            # API tests: node:test against an in-memory Postgres (pg-mem), no setup needed
+npm test            # API tests: node:test (via tsx) against an in-memory Postgres (pg-mem), no setup needed
 npm run test:e2e    # Playwright (Chromium): needs `npx playwright install chromium` once, and `npm run build`
 ```
 
-- **API tests (8):** 401 without a session; forged cookie rejected; **non-shared user gets 403, shared user can read**; view-only users cannot edit; revoking access works; only the owner can share; sharing to an unknown user gives a clear 404; title length and empty-update validation; XSS payloads are stripped from stored HTML; .md/.txt/.docx import; unsupported types (415), oversize files (413) and corrupt .docx (422); export to md/html/docx (403 for outsiders); search scoped to accessible documents.
-- **E2E tests (3, Playwright):** create, format, rename, autosave, then reload and check that everything persisted; import a .md file, and an unsupported type is refused; share with Bob, check it shows under "Shared with me", and check that Carol sees "Access denied".
+- **API tests (12):** 401 without a session; forged cookie rejected; **non-shared user gets 403, shared user can read**; view-only users cannot edit; revoking access works; only the owner can share; sharing to an unknown user gives a clear 404; title length and empty-update validation; XSS payloads are stripped from stored HTML; .md/.txt/.docx import; unsupported types (415), oversize files (413) and corrupt .docx (422); export to md/html/docx (403 for outsiders); search scoped to accessible documents; a save based on a stale version gets 409 with the latest version and overwrites nothing; presence is visible to editors and 403 for outsiders; errors are JSON with a request id; rate limiting answers a JSON 429.
+- **E2E tests (Playwright, `npx playwright test --list` for all):** two browser contexts (Alice and Bob) on one shared document: each sees the other is editing, Bob's edit appears on Alice's screen, and overlapping edits raise the conflict banner without losing either version; create, format, rename, autosave, then reload and check that everything persisted; import a .md file, and an unsupported type is refused; share with Bob, check it shows under "Shared with me", and check that Carol sees "Access denied".
 - CI (GitHub Actions) runs both suites on every push, with the e2e suite against a **real Postgres 16** service.
 
 ## Security
@@ -70,19 +83,19 @@ npm run test:e2e    # Playwright (Chromium): needs `npx playwright install chrom
 - **SQL:** parameterised queries only.
 - **Uploads:** extension allowlist, 1 MB limit, in-memory only (never written to disk); bad files get 413/415/422.
 - **Rate limiting:** 300 API requests/min per IP, and 30 logins/min.
-- **Errors:** JSON messages only. Stack traces are never sent to clients (500 returns "Something went wrong").
+- **Errors:** JSON `{error, requestId}` only, with the same id in an `x-request-id` header and in the server log. Stack traces are never sent to clients (500 returns "Something went wrong").
 - **Secrets** come only from environment variables. `.env` is git-ignored.
 
 ## Deployment
 
-Deployed on **Vercel** (Hobby, free): the Vite build is served from Vercel's CDN, and the Express API runs as a single serverless function (`api/index.js`). The database is a **free hosted Postgres (Neon)** connected through `DATABASE_URL`. `server/index.js` is the same app as a long-running server for any other Node host.
+Deployed on **Vercel** (Hobby, free): the Vite build is served from Vercel's CDN, and the Express API runs as a single serverless function (`api/index.ts`, compiled by Vercel). The database is a **free hosted Postgres (Neon)** connected through `DATABASE_URL`. `server/index.ts` (compiled with `npm run build:server`) is the same app as a long-running server for any other Node host.
 
 ## Trade-offs and what I'd do next
 
 - **Mock auth.** A switcher over seeded accounts, as the brief allows. Next: real auth (OAuth or magic link) on top of the same session layer.
 - **403 vs 404.** Returning 404 for documents you cannot access would avoid confirming that an id exists. I kept 403 because the brief asks for it explicitly.
-- **No real-time co-editing.** The last save wins, at document level. Next: Yjs + TipTap Collaboration over WebSockets, with presence cursors.
-- **JavaScript, not TypeScript.** Chosen for the time box, with behaviour pinned by tests. Next: TypeScript (strict) plus ESLint.
+- **Near-real-time, not live co-editing.** Concurrent editing is safe (versioned saves, 409 on conflict, presence and 5-second sync), but two people do not see each other's keystrokes or cursors. Vercel's serverless functions cannot hold WebSockets, so live editing needs a hosted realtime service. Next: Yjs + TipTap Collaboration over Supabase Realtime or Hocuspocus, with the Yjs state saved in Postgres; see ARCHITECTURE.md for how access control would work.
+- **The client is still JavaScript.** The server, API function and tests are strict TypeScript and everything is linted; converting the React components to TSX is the next step.
 - **Rate limiting is in-memory per instance.** Next: a shared store (Redis/Upstash).
 - Also next: version history, PDF export, and comments.
 

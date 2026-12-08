@@ -26,21 +26,22 @@
 - Validation and security: zod on every route, server-side HTML sanitising (XSS), signed httpOnly cookie, CSP/HSTS, rate limiting, 401/403/404/413/415/422 handling, no stack traces to clients
 
 ### Incomplete
-- Mock login only; no real-time co-editing (the last save wins); no version history
+- Mock login only; co-editing is near-real-time (versioned saves with 409 on conflict, presence, 5 s sync), not keystroke-live; no version history
 
 ### Next 2-4 hours
-1. Real-time collaboration (Yjs + TipTap Collaboration) with presence
+1. Live co-editing: Yjs + TipTap Collaboration over a hosted WebSocket (Supabase Realtime or Hocuspocus), with a server-minted per-document token
 2. Version history and PDF export
-3. Real auth (magic link or OAuth); TypeScript strict + ESLint
+3. Real auth (magic link or OAuth); TypeScript for the React client (server, API and tests are already strict TypeScript with ESLint + Prettier in CI)
 
 ### Architecture (short)
 React 19 + TipTap 3 (Vite) → Express 5 API → Postgres. One codebase: Vercel serverless function in production, plain Node server locally. Documents are stored as sanitised HTML (imports produce HTML naturally). A single `loadDocFor(user, id, need)` gate decides owner, edit, view or none. Schema setup is idempotent on boot. Render was dropped because it needed a card even for free Postgres; Vercel Hobby + Neon are both free with no card.
 
 ### Tests
-- `npm test`: 8 API tests (node:test on in-memory Postgres). They cover **non-shared user gets 403, shared user can read**, view-only can't edit, revoke, validation, XSS stripping, .md/.txt/.docx import with error cases, export, and access-scoped search.
-- `npm run test:e2e`: 3 Playwright tests (create/format/rename/reload persistence, .md import, share to Bob plus Carol denied), run locally, **against the live URL**, and in CI.
+- `npm run typecheck`, `npm run lint`, `npm run format:check`: strict TypeScript (server, API, tests), ESLint (typescript-eslint, react-hooks), Prettier; all run in CI before the tests.
+- `npm test`: 12 API tests (node:test on in-memory Postgres). They cover **non-shared user gets 403, shared user can read**, view-only can't edit, revoke, validation, XSS stripping, .md/.txt/.docx import with error cases, export, access-scoped search, 409 on a stale save, presence access control, JSON errors with request ids.
+- `npm run test:e2e`: Playwright tests (create/format/rename/reload persistence, .md import, share to Bob plus Carol denied, error screens, phone layout, and Alice + Bob in two browser contexts: Bob's edit reaches Alice, overlapping edits raise the conflict banner), run locally, **against the live URL**, and in CI.
 
 ### AI workflow (short)
-I built this by directing Claude Code agents: they scaffolded the API, editor, tests and docs while I set scope and reviewed. I rejected some suggestions: TypeScript conversion (time box) and 404-instead-of-403 (the brief asks for 403). Checking caught real issues: Playwright flagged two ambiguous "Share" buttons, and the Vercel logs showed a production crash (an ESM-only dependency) that the first fix did not solve. I fixed it with a dependency pin and verified it live. Details are in AI_WORKFLOW.md.
+I built this by directing Claude Code agents: they scaffolded the API, editor, tests and docs while I set scope and reviewed. I first deferred the TypeScript conversion for the time box, then added it (strict) for the server once the features were done; I rejected 404-instead-of-403 (the brief asks for 403). Checking caught real issues: Playwright flagged two ambiguous "Share" buttons, and the Vercel logs showed a production crash (an ESM-only dependency) that the first fix did not solve. I fixed it with a dependency pin and verified it live. Details are in AI_WORKFLOW.md.
 
 **Video:** see VIDEO_URL.txt (to be added)
