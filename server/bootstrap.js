@@ -17,9 +17,8 @@ export async function buildApp({ staticDir = null } = {}) {
   let db;
   if (databaseUrl === 'memory') {
     // In-memory Postgres emulator (pg-mem, dev dependency) for quick local runs and e2e tests.
-    const { newDb } = await import('pg-mem');
-    const { Pool } = newDb().adapters.createPg();
-    db = new Pool();
+    const { createMemoryPool } = await import('./memdb.js');
+    db = createMemoryPool();
     console.warn('Using in-memory database: data will not persist.');
   } else {
     db = createPool(databaseUrl);

@@ -28,7 +28,7 @@ export const api = {
   me: () => request('GET', '/me'),
   login: (email) => request('POST', '/login', { email }),
   logout: () => request('POST', '/logout'),
-  listDocs: () => request('GET', '/documents'),
+  listDocs: (q) => request('GET', q ? `/documents?q=${encodeURIComponent(q)}` : '/documents'),
   createDoc: (title) => request('POST', '/documents', title ? { title } : {}),
   getDoc: (id) => request('GET', `/documents/${id}`),
   updateDoc: (id, patch) => request('PATCH', `/documents/${id}`, patch),

@@ -1,7 +1,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { newDb } from 'pg-mem';
+import { createMemoryPool } from '../server/memdb.js';
 import { createApp } from '../server/app.js';
 import { migrate } from '../server/db.js';
 
@@ -9,8 +9,7 @@ let server;
 let base;
 
 before(async () => {
-  const { Pool } = newDb().adapters.createPg();
-  const db = new Pool();
+  const db = createMemoryPool();
   await migrate(db);
   const app = createApp({ db, sessionSecret: 'test-secret', rateLimitPerMin: 10_000 });
   server = app.listen(0);
@@ -203,4 +202,19 @@ test('export: readers can download md/html/docx with a safe filename; outsiders 
   const list = (await alice('GET', '/documents')).body.owned.find((d) => d.id === id);
   assert.match(list.snippet, /^Plan Some bold and under one first$/);
   assert.deepEqual(list.sharedWith, [{ name: 'Bob Collaborator', email: 'bob@demo.com', role: 'view' }]);
+});
+
+test('search: ?q= filters by title or text, only within documents the user can access', async () => {
+  const alice = client(await login('alice@demo.com'));
+  const carol = client(await login('carol@demo.com'));
+  await alice('POST', '/documents', { title: 'Zebra roadmap', content: '<p>stripes</p>' });
+  await alice('POST', '/documents', { title: 'Other', content: '<p>mentions zebra in the body</p>' });
+  await alice('POST', '/documents', { title: '100% done_list', content: '<p>x</p>' });
+  const hits = (await alice('GET', '/documents?q=zebra')).body.owned.map((d) => d.title).sort();
+  assert.deepEqual(hits, ['Other', 'Zebra roadmap']);
+  // wildcards are literal
+  assert.deepEqual((await alice('GET', '/documents?q=%25')).body.owned.map((d) => d.title), ['100% done_list']);
+  // Carol cannot find Alice's documents
+  const c = (await carol('GET', '/documents?q=zebra')).body;
+  assert.equal(c.owned.length + c.shared.length, 0);
 });

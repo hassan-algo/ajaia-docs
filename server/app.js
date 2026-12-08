@@ -203,18 +203,26 @@ export function createApp({ db, sessionSecret, isProd = false, staticDir = null,
 
   // --- documents ---
   api.get('/documents', requireUser, async (req, res) => {
+    // Optional search: ?q= is a case-insensitive literal substring match on title or text
+    // (parameterised strpos, so % and _ have no special meaning), max 50 per list.
+    const q = parse(z.string().trim().max(100, 'Search is too long').optional(), req.query.q || undefined);
+    const pattern = q ? q.toLowerCase() : null;
     const owned = (
       await db.query(
-        `SELECT id, title, content, updated_at FROM documents WHERE owner_id = $1 ORDER BY updated_at DESC`,
-        [req.user.id],
+        `SELECT id, title, content, updated_at FROM documents WHERE owner_id = $1
+         ${pattern ? 'AND (strpos(lower(title), $2) > 0 OR strpos(lower(content), $2) > 0)' : ''}
+         ORDER BY updated_at DESC LIMIT 50`,
+        pattern ? [req.user.id, pattern] : [req.user.id],
       )
     ).rows;
     const shared = (
       await db.query(
         `SELECT d.id, d.title, d.content, d.updated_at, s.role, u.email AS owner_email, u.name AS owner_name
          FROM shares s JOIN documents d ON d.id = s.document_id JOIN users u ON u.id = d.owner_id
-         WHERE s.user_id = $1 ORDER BY d.updated_at DESC`,
-        [req.user.id],
+         WHERE s.user_id = $1
+         ${pattern ? 'AND (strpos(lower(d.title), $2) > 0 OR strpos(lower(d.content), $2) > 0)' : ''}
+         ORDER BY d.updated_at DESC LIMIT 50`,
+        pattern ? [req.user.id, pattern] : [req.user.id],
       )
     ).rows;
     const shareRows = owned.length
