@@ -1,0 +1,326 @@
+import crypto from 'node:crypto';
+import path from 'node:path';
+import fs from 'node:fs';
+import express from 'express';
+import helmet from 'helmet';
+import { rateLimit } from 'express-rate-limit';
+import multer from 'multer';
+import { z } from 'zod';
+import { sanitizeDocHtml, importFileToHtml, IMPORT_TYPES, MAX_IMPORT_BYTES } from './content.js';
+
+export const LIMITS = { titleMax: 120, contentMaxBytes: 1_000_000 };
+const COOKIE = 'ajaia_session';
+
+// ---------- small helpers ----------
+class HttpError extends Error {
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+}
+
+function parse(schema, data) {
+  const r = schema.safeParse(data);
+  if (!r.success) throw new HttpError(400, r.error.issues.map((i) => i.message).join('; '));
+  return r.data;
+}
+
+const titleSchema = z
+  .string({ error: 'Title must be text' })
+  .trim()
+  .min(1, 'Title cannot be empty')
+  .max(LIMITS.titleMax, `Title must be at most ${LIMITS.titleMax} characters`);
+const contentSchema = z
+  .string({ error: 'Content must be text' })
+  .refine((s) => Buffer.byteLength(s, 'utf8') <= LIMITS.contentMaxBytes, 'Document is too large (max 1 MB)');
+const idSchema = z.coerce.number({ error: 'Invalid id' }).int().positive('Invalid id');
+
+const schemas = {
+  login: z.object({ email: z.string().trim().toLowerCase().email('Enter a valid email') }),
+  createDoc: z.object({ title: titleSchema.optional(), content: contentSchema.optional() }).strict(),
+  updateDoc: z
+    .object({ title: titleSchema.optional(), content: contentSchema.optional() })
+    .strict()
+    .refine((o) => o.title !== undefined || o.content !== undefined, 'Nothing to update'),
+  share: z
+    .object({
+      email: z.string().trim().toLowerCase().email('Enter a valid email'),
+      role: z.enum(['edit', 'view'], { error: 'Role must be edit or view' }).default('edit'),
+    })
+    .strict(),
+};
+
+// Signed session cookie (HMAC-SHA256). Mock login: the cookie names a seeded user.
+function sign(value, secret) {
+  const mac = crypto.createHmac('sha256', secret).update(value).digest('base64url');
+  return `${value}.${mac}`;
+}
+function unsign(signed, secret) {
+  if (!signed) return null;
+  const i = signed.lastIndexOf('.');
+  if (i < 0) return null;
+  const value = signed.slice(0, i);
+  const expected = Buffer.from(sign(value, secret));
+  const given = Buffer.from(signed);
+  if (expected.length !== given.length || !crypto.timingSafeEqual(expected, given)) return null;
+  return value;
+}
+function readCookie(req, name) {
+  const header = req.headers.cookie || '';
+  for (const part of header.split(';')) {
+    const [k, ...v] = part.trim().split('=');
+    if (k === name) return decodeURIComponent(v.join('='));
+  }
+  return null;
+}
+
+// ---------- app ----------
+export function createApp({ db, sessionSecret, isProd = false, staticDir = null, rateLimitPerMin = 300 }) {
+  if (!sessionSecret) throw new Error('SESSION_SECRET is required');
+  const app = express();
+  app.disable('x-powered-by');
+  app.set('trust proxy', 1);
+  app.use(
+    helmet({
+      contentSecurityPolicy: {
+        directives: {
+          defaultSrc: ["'self'"],
+          scriptSrc: ["'self'"],
+          styleSrc: ["'self'", "'unsafe-inline'"],
+          imgSrc: ["'self'", 'data:'],
+          connectSrc: ["'self'"],
+          objectSrc: ["'none'"],
+          frameAncestors: ["'none'"],
+        },
+      },
+    }),
+  );
+  app.use(express.json({ limit: '2mb' }));
+
+  app.get('/healthz', async (_req, res) => {
+    await db.query('SELECT 1');
+    res.json({ ok: true });
+  });
+
+  const api = express.Router();
+  api.use(rateLimit({ windowMs: 60_000, limit: rateLimitPerMin, standardHeaders: 'draft-8', legacyHeaders: false }));
+  const loginLimiter = rateLimit({ windowMs: 60_000, limit: 30, standardHeaders: 'draft-8', legacyHeaders: false });
+
+  // --- auth ---
+  const cookieOpts = { httpOnly: true, sameSite: 'lax', secure: isProd, path: '/', maxAge: 7 * 24 * 3600 * 1000 };
+
+  api.post('/login', loginLimiter, async (req, res) => {
+    const { email } = parse(schemas.login, req.body);
+    const user = (await db.query('SELECT id, email, name FROM users WHERE email = $1', [email])).rows[0];
+    if (!user) throw new HttpError(404, 'No demo account with that email');
+    res.cookie(COOKIE, sign(String(user.id), sessionSecret), cookieOpts);
+    res.json({ user });
+  });
+
+  api.post('/logout', (_req, res) => {
+    res.clearCookie(COOKIE, { ...cookieOpts, maxAge: undefined });
+    res.json({ ok: true });
+  });
+
+  // Seeded accounts for the login screen (demo only: no passwords exist).
+  api.get('/demo-users', async (_req, res) => {
+    const { rows } = await db.query('SELECT email, name FROM users ORDER BY id');
+    res.json({ users: rows });
+  });
+
+  async function requireUser(req, _res, next) {
+    const id = unsign(readCookie(req, COOKIE), sessionSecret);
+    if (!id) throw new HttpError(401, 'Please sign in');
+    const user = (await db.query('SELECT id, email, name FROM users WHERE id = $1', [Number(id)])).rows[0];
+    if (!user) throw new HttpError(401, 'Please sign in');
+    req.user = user;
+    next();
+  }
+
+  api.get('/me', requireUser, (req, res) => res.json({ user: req.user }));
+
+  // --- access control: every document route goes through here ---
+  async function loadDocFor(user, rawId, need /* 'read' | 'edit' | 'owner' */) {
+    const id = parse(idSchema, rawId);
+    const doc = (
+      await db.query(
+        `SELECT d.id, d.title, d.content, d.owner_id, d.created_at, d.updated_at, u.email AS owner_email, u.name AS owner_name
+         FROM documents d JOIN users u ON u.id = d.owner_id WHERE d.id = $1`,
+        [id],
+      )
+    ).rows[0];
+    if (!doc) throw new HttpError(404, 'Document not found');
+    let role = null;
+    if (doc.owner_id === user.id) role = 'owner';
+    else {
+      const share = (await db.query('SELECT role FROM shares WHERE document_id = $1 AND user_id = $2', [id, user.id]))
+        .rows[0];
+      if (share) role = share.role;
+    }
+    if (!role) throw new HttpError(403, 'You do not have access to this document');
+    if (need === 'edit' && role === 'view') throw new HttpError(403, 'You have view-only access to this document');
+    if (need === 'owner' && role !== 'owner') throw new HttpError(403, 'Only the owner can do this');
+    return { doc, role };
+  }
+
+  async function sharesOf(docId) {
+    const { rows } = await db.query(
+      `SELECT u.id AS user_id, u.email, u.name, s.role FROM shares s JOIN users u ON u.id = s.user_id
+       WHERE s.document_id = $1 ORDER BY u.email`,
+      [docId],
+    );
+    return rows;
+  }
+
+  function present(doc, role, shares) {
+    return {
+      id: doc.id,
+      title: doc.title,
+      content: doc.content,
+      owner: { email: doc.owner_email, name: doc.owner_name },
+      role,
+      createdAt: doc.created_at,
+      updatedAt: doc.updated_at,
+      ...(shares ? { shares } : {}),
+    };
+  }
+
+  // --- documents ---
+  api.get('/documents', requireUser, async (req, res) => {
+    const owned = (
+      await db.query(
+        `SELECT id, title, updated_at FROM documents WHERE owner_id = $1 ORDER BY updated_at DESC`,
+        [req.user.id],
+      )
+    ).rows;
+    const shared = (
+      await db.query(
+        `SELECT d.id, d.title, d.updated_at, s.role, u.email AS owner_email
+         FROM shares s JOIN documents d ON d.id = s.document_id JOIN users u ON u.id = d.owner_id
+         WHERE s.user_id = $1 ORDER BY d.updated_at DESC`,
+        [req.user.id],
+      )
+    ).rows;
+    res.json({
+      owned: owned.map((d) => ({ id: d.id, title: d.title, updatedAt: d.updated_at })),
+      shared: shared.map((d) => ({ id: d.id, title: d.title, updatedAt: d.updated_at, role: d.role, owner: d.owner_email })),
+    });
+  });
+
+  api.post('/documents', requireUser, async (req, res) => {
+    const body = parse(schemas.createDoc, req.body ?? {});
+    const title = body.title ?? 'Untitled document';
+    const content = sanitizeDocHtml(body.content ?? '');
+    const doc = (
+      await db.query('INSERT INTO documents (owner_id, title, content) VALUES ($1, $2, $3) RETURNING id', [
+        req.user.id,
+        title,
+        content,
+      ])
+    ).rows[0];
+    const { doc: full } = await loadDocFor(req.user, doc.id, 'owner');
+    res.status(201).json({ document: present(full, 'owner', []) });
+  });
+
+  api.get('/documents/:id', requireUser, async (req, res) => {
+    const { doc, role } = await loadDocFor(req.user, req.params.id, 'read');
+    res.json({ document: present(doc, role, role === 'owner' ? await sharesOf(doc.id) : null) });
+  });
+
+  api.patch('/documents/:id', requireUser, async (req, res) => {
+    const { doc } = await loadDocFor(req.user, req.params.id, 'edit');
+    const body = parse(schemas.updateDoc, req.body ?? {});
+    const title = body.title ?? doc.title;
+    const content = body.content !== undefined ? sanitizeDocHtml(body.content) : doc.content;
+    const row = (
+      await db.query('UPDATE documents SET title = $1, content = $2, updated_at = NOW() WHERE id = $3 RETURNING updated_at', [
+        title,
+        content,
+        doc.id,
+      ])
+    ).rows[0];
+    res.json({ ok: true, updatedAt: row.updated_at, title });
+  });
+
+  api.delete('/documents/:id', requireUser, async (req, res) => {
+    const { doc } = await loadDocFor(req.user, req.params.id, 'owner');
+    await db.query('DELETE FROM shares WHERE document_id = $1', [doc.id]);
+    await db.query('DELETE FROM documents WHERE id = $1', [doc.id]);
+    res.json({ ok: true });
+  });
+
+  // --- sharing (owner only) ---
+  api.post('/documents/:id/shares', requireUser, async (req, res) => {
+    const { doc } = await loadDocFor(req.user, req.params.id, 'owner');
+    const { email, role } = parse(schemas.share, req.body ?? {});
+    const target = (await db.query('SELECT id FROM users WHERE email = $1', [email])).rows[0];
+    if (!target) throw new HttpError(404, `No user with email ${email}`);
+    if (target.id === doc.owner_id) throw new HttpError(400, 'You already own this document');
+    await db.query(
+      `INSERT INTO shares (document_id, user_id, role) VALUES ($1, $2, $3)
+       ON CONFLICT (document_id, user_id) DO UPDATE SET role = EXCLUDED.role`,
+      [doc.id, target.id, role],
+    );
+    res.status(201).json({ shares: await sharesOf(doc.id) });
+  });
+
+  api.delete('/documents/:id/shares/:userId', requireUser, async (req, res) => {
+    const { doc } = await loadDocFor(req.user, req.params.id, 'owner');
+    const userId = parse(idSchema, req.params.userId);
+    await db.query('DELETE FROM shares WHERE document_id = $1 AND user_id = $2', [doc.id, userId]);
+    res.json({ shares: await sharesOf(doc.id) });
+  });
+
+  // --- import a file into a NEW document ---
+  const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: MAX_IMPORT_BYTES, files: 1 } });
+  api.post('/import', requireUser, (req, res, next) => {
+    upload.single('file')(req, res, (err) => {
+      if (err?.code === 'LIMIT_FILE_SIZE') return next(new HttpError(413, 'File is too large (max 1 MB)'));
+      if (err) return next(new HttpError(400, 'Upload failed'));
+      next();
+    });
+  }, async (req, res) => {
+    if (!req.file) throw new HttpError(400, 'Choose a file to import');
+    const ext = path.extname(req.file.originalname || '').toLowerCase();
+    if (!IMPORT_TYPES.includes(ext)) {
+      throw new HttpError(415, `Unsupported file type "${ext || 'none'}". Supported: ${IMPORT_TYPES.join(', ')}`);
+    }
+    let html;
+    try {
+      html = await importFileToHtml(ext, req.file.buffer);
+    } catch {
+      throw new HttpError(422, 'Could not read that file. Is it a valid ' + ext + ' file?');
+    }
+    const base = path.basename(req.file.originalname, ext).trim().slice(0, LIMITS.titleMax) || 'Imported document';
+    const doc = (
+      await db.query('INSERT INTO documents (owner_id, title, content) VALUES ($1, $2, $3) RETURNING id', [
+        req.user.id,
+        base,
+        sanitizeDocHtml(html),
+      ])
+    ).rows[0];
+    const { doc: full } = await loadDocFor(req.user, doc.id, 'owner');
+    res.status(201).json({ document: present(full, 'owner', []) });
+  });
+
+  api.use((_req, _res, next) => next(new HttpError(404, 'Not found')));
+  app.use('/api', api);
+
+  // --- static frontend (production build) ---
+  if (staticDir && fs.existsSync(staticDir)) {
+    app.use(express.static(staticDir, { index: false, maxAge: '1h' }));
+    app.get(/^\/(?!api\/).*/, (_req, res) => res.sendFile(path.join(staticDir, 'index.html')));
+  }
+
+  // --- errors: JSON, no stack traces to clients ---
+  // eslint-disable-next-line no-unused-vars
+  app.use((err, _req, res, _next) => {
+    if (err?.type === 'entity.too.large') return res.status(413).json({ error: 'Request is too large' });
+    if (err?.type === 'entity.parse.failed') return res.status(400).json({ error: 'Invalid JSON body' });
+    const status = err instanceof HttpError ? err.status : 500;
+    if (status === 500) console.error(err);
+    res.status(status).json({ error: status === 500 ? 'Something went wrong' : err.message });
+  });
+
+  return app;
+}
