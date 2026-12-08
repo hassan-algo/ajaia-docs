@@ -158,9 +158,17 @@ export interface AppOptions {
   isProd?: boolean;
   staticDir?: string | null;
   rateLimitPerMin?: number;
+  loginLimitPerMin?: number;
 }
 
-export function createApp({ db, sessionSecret, isProd = false, staticDir = null, rateLimitPerMin = 300 }: AppOptions) {
+export function createApp({
+  db,
+  sessionSecret,
+  isProd = false,
+  staticDir = null,
+  rateLimitPerMin = 300,
+  loginLimitPerMin = 30,
+}: AppOptions) {
   if (!sessionSecret) throw new Error('SESSION_SECRET is required');
   const app = express();
   app.disable('x-powered-by');
@@ -205,7 +213,7 @@ export function createApp({ db, sessionSecret, isProd = false, staticDir = null,
     },
   } as const;
   api.use(rateLimit({ ...limiterOpts, limit: rateLimitPerMin }));
-  const loginLimiter = rateLimit({ ...limiterOpts, limit: 30 });
+  const loginLimiter = rateLimit({ ...limiterOpts, limit: loginLimitPerMin });
 
   // --- auth ---
   const cookieOpts = {

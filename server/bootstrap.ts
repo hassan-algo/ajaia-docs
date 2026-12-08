@@ -27,5 +27,7 @@ export async function buildApp({ staticDir = null }: { staticDir?: string | null
   }
   await migrate(db);
   await seedWelcomeDoc(db);
-  return createApp({ db, sessionSecret, isProd, staticDir });
+  // LOGIN_LIMIT_PER_MIN is only raised by the e2e run, which signs in more than 30 times a minute.
+  const loginLimitPerMin = Number(process.env.LOGIN_LIMIT_PER_MIN) || undefined;
+  return createApp({ db, sessionSecret, isProd, staticDir, loginLimitPerMin });
 }

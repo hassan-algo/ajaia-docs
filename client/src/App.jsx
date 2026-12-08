@@ -176,7 +176,7 @@ function DocCard({ d, shared, onDelete }) {
             {shared && owner ? (
               <span className="doc-owner">
                 <Avatar name={owner.name} email={owner.email} size="xs" />
-                <span className="ellipsis">{owner.name}</span>
+                <span className="ellipsis">Shared by {owner.name}</span>
               </span>
             ) : null}
             <span className="muted">Edited {timeAgo(d.updatedAt)}</span>
@@ -239,7 +239,7 @@ function Section({ id, title, docs, shared, empty, loading, onDelete }) {
       ) : (
         <ul className="doc-grid">
           {docs.map((d) => (
-            <DocCard key={d.id} d={d} shared={shared} onDelete={onDelete} />
+            <DocCard key={d.id} d={d} shared={d.isShared ?? shared} onDelete={onDelete} />
           ))}
         </ul>
       )}
@@ -354,15 +354,37 @@ function matches(d, q) {
   return `${d.title} ${d.snippet || ''}`.toLowerCase().includes(q);
 }
 
+const FILTERS = [
+  ['all', 'All', 'My documents'],
+  ['owned', 'Owned by me', 'Owned by me'],
+  ['shared', 'Shared with me', 'Shared with me'],
+];
+
+// One list: my documents and the ones shared with me, newest edit first, narrowed by a filter and the search.
 function DocList({ lists, loading, listError, onRetry, onCreate, onPickFile, busy, tab, setTab, onDelete }) {
   const [query, setQuery] = useState('');
   const q = useDeferredValue(query.trim().toLowerCase());
-  const owned = q ? lists.owned.filter((d) => matches(d, q)) : lists.owned;
-  const shared = q ? lists.shared.filter((d) => matches(d, q)) : lists.shared;
-  const noHit = (label) => (
+  const all = [...lists.owned.map((d) => ({ ...d, isShared: false })), ...lists.shared.map((d) => ({ ...d, isShared: true }))]
+    .sort((a, b) => new Date(b.updatedAt) - new Date(a.updatedAt));
+  const docs = all.filter((d) => (tab === 'owned' ? !d.isShared : tab === 'shared' ? d.isShared : true) && (!q || matches(d, q)));
+  const [, , heading] = FILTERS.find(([k]) => k === tab) || FILTERS[0];
+  const empty = q ? (
     <>
       <strong>No matches for “{query.trim()}”</strong>
-      <span className="muted">Nothing in {label} has that in its title or opening text.</span>
+      <span className="muted">Nothing here has that in its title or opening text.</span>
+    </>
+  ) : tab === 'shared' ? (
+    <>
+      <strong>Nothing shared with you yet</strong>
+      <span className="muted">Documents other people share with you appear here.</span>
+    </>
+  ) : (
+    <>
+      <strong>No documents yet</strong>
+      <span className="muted">Start a blank document or import a .txt, .md or .docx file.</span>
+      <button className="btn btn-primary" onClick={onCreate} disabled={busy}>
+        <Icon name="plus" /> Create your first document
+      </button>
     </>
   );
   return (
@@ -391,44 +413,21 @@ function DocList({ lists, loading, listError, onRetry, onCreate, onPickFile, bus
           aria-label="Search documents"
         />
       </div>
+      <div className="roles doc-filter" role="radiogroup" aria-label="Show">
+        {FILTERS.map(([k, label]) => (
+          <button key={k} type="button" role="radio" aria-checked={tab === k} className={`role-chip ${tab === k ? 'is-on' : ''}`} onClick={() => setTab(k)}>
+            {label}
+            {k === 'shared' && lists.shared.length > 0 ? ` (${lists.shared.length})` : ''}
+          </button>
+        ))}
+      </div>
       {listError ? (
         <ErrorScreen kind={kindFor(listError)} error={listError} onRetry={onRetry} home={false} compact />
       ) : (
-      <>
-      <Section
-        id="owned"
-        title="My documents"
-        docs={owned}
-        loading={loading}
-        onDelete={onDelete}
-        empty={
-          q ? noHit('your documents') : <>
-            <strong>No documents yet</strong>
-            <span className="muted">Start a blank document or import a .txt, .md or .docx file.</span>
-            <button className="btn btn-primary" onClick={onCreate} disabled={busy}>
-              <Icon name="plus" /> Create your first document
-            </button>
-          </>
-        }
-      />
-      <Section
-        id="shared"
-        title="Shared with me"
-        docs={shared}
-        shared
-        loading={loading}
-        onDelete={onDelete}
-        empty={
-          q ? noHit('shared documents') : <>
-            <strong>Nothing shared with you yet</strong>
-            <span className="muted">Documents other people share with you appear here.</span>
-          </>
-        }
-      />
-      </>
+        <Section id="docs" title={heading} docs={docs} shared={tab === 'shared'} loading={loading} onDelete={onDelete} empty={empty} />
       )}
       <nav className="bottom-nav" aria-label="Documents">
-        <button className={`nav-item ${tab === 'owned' ? 'is-current' : ''}`} aria-current={tab === 'owned' ? 'page' : undefined} onClick={() => setTab('owned')}>
+        <button className={`nav-item ${tab !== 'shared' ? 'is-current' : ''}`} aria-current={tab !== 'shared' ? 'page' : undefined} onClick={() => setTab('all')}>
           <Icon name="doc" size={22} />
           <span>My docs</span>
         </button>
@@ -456,7 +455,7 @@ export default function App() {
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [toasts, setToasts] = useState([]);
-  const [tab, setTab] = useState('owned');
+  const [tab, setTab] = useState('all');
   const [preview, setPreview] = useState(null);
   const [usersError, setUsersError] = useState('');
   const [bootError, setBootError] = useState(null);
@@ -606,9 +605,8 @@ export default function App() {
       setLoading(true);
       setNote('');
       setUser(r.user);
-      setTab('owned');
+      setTab('all');
       go('/');
-      toast(`Signed in as ${r.user.name}`);
     } catch (e) {
       toast(e.message, 'error');
     }
@@ -638,7 +636,6 @@ export default function App() {
     try {
       const r = await api.importFile(file);
       setPreview(null);
-      toast(`Imported “${r.document.title}”`, 'success');
       go(`/doc/${r.document.id}`);
     } catch (e) {
       toast(`Import failed. ${e.message}`, 'error');

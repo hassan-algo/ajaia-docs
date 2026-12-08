@@ -23,6 +23,7 @@ export default defineConfig({
         env: {
           PORT: String(port),
           DATABASE_URL: process.env.DATABASE_URL || 'memory',
+          LOGIN_LIMIT_PER_MIN: '300',
           SESSION_SECRET: 'e2e-secret-e2e-secret-e2e-secret-0123',
         },
       },

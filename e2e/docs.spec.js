@@ -88,9 +88,18 @@ test('share with Bob: it appears under "Shared with me"; Carol gets access denie
 
   await page.goto('/');
   await switchUser(page, 'bob@demo.com');
+  // Bob's default list mixes in what is shared with him, with who shared it and his role.
+  const card = section(page, 'My documents').locator('.doc-card', { hasText: 'Launch checklist' });
+  await expect(card).toBeVisible();
+  await expect(card).toContainText('Shared by Alice Owner');
+  await expect(card).toContainText('Can edit');
+  await page.getByRole('radio', { name: /Owned by me/ }).click();
+  await expect(section(page, 'Owned by me').getByText('Launch checklist')).toHaveCount(0);
+  await page.getByRole('radio', { name: /Shared with me/ }).click();
   const shared = section(page, 'Shared with me');
   await expect(shared.getByText('Launch checklist')).toBeVisible();
-  await expect(section(page, 'My documents').getByText('Launch checklist')).toHaveCount(0);
+  await page.getByLabel('Search documents').fill('launch');
+  await expect(shared.getByText('Launch checklist')).toBeVisible();
   await shared.getByText('Launch checklist').click();
   await expect(page.locator('.prose')).toContainText('Only Alice and Bob should see this.');
   await expect(page.getByText(/Shared with you by alice@demo.com/)).toBeVisible();
@@ -299,7 +308,8 @@ test.describe('phone: closing a popup does not tap what is behind it', () => {
     const box = await card.boundingBox();
     await page.locator('.profile-btn').click();
     await expect(page.getByRole('dialog', { name: 'Account' })).toBeVisible();
-    await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
+    // Near the card's top edge: the card sits lower now (filter chips), and its centre can be under the sheet itself.
+    await page.touchscreen.tap(box.x + box.width / 2, box.y + 12);
     await expect(page.getByRole('dialog', { name: 'Account' })).toBeHidden();
     await page.waitForTimeout(500);
     expect(new URL(page.url()).hash).toMatch(/^#?\/?$/);

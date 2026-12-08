@@ -43,6 +43,20 @@ for (const width of [390, 412]) {
       await expect(page.getByRole('toolbar', { name: 'Formatting' })).toBeVisible();
     });
 
+    test("Bob's default list (My docs) shows a doc Alice shared with him", async ({ page }) => {
+      await signIn(page, 'Alice Owner');
+      const t = `Shared on phone ${width}`;
+      const id = (await (await page.request.post('/api/documents', { data: { title: t } })).json()).document.id;
+      expect((await page.request.post(`/api/documents/${id}/shares`, { data: { email: 'bob@demo.com', role: 'view' } })).ok()).toBe(true);
+      await page.request.post('/api/logout');
+      await signIn(page, 'Bob Collaborator');
+      const card = page.locator('.doc-card', { hasText: t });
+      await expect(page.getByRole('navigation', { name: 'Documents' }).getByRole('button', { name: /My docs/ })).toHaveAttribute('aria-current', 'page');
+      await expect(card).toBeVisible();
+      await expect(card).toContainText('Shared by Alice Owner');
+      await expect(card).toContainText('View only');
+    });
+
     test('profile sheet: last item is visible and not covered', async ({ page }) => {
       await signIn(page, 'Alice Owner');
       await page.locator('.profile-btn').click();

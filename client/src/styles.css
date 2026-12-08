@@ -329,7 +329,6 @@ h1, h2, h3, h4 { text-wrap: balance; }
   .search input { max-width: none; }
   html { scroll-padding-top: 16px; scroll-padding-bottom: 96px; }
   .search input { height: 48px; }
-  .home.tab-owned #shared, .home.tab-shared #owned { display: none; }
   .doc-grid { grid-template-columns: 1fr; gap: 10px; }
   /* On phones a card is a row: page thumbnail on the left, details on the right */
   .doc-card { flex-direction: row; min-height: 112px; }
@@ -650,3 +649,4 @@ button, a, input, select, [role='radio'] { touch-action: manipulation; }
   html:has(.sheet, .backdrop, dialog[open]) .toolbar, html:has(.sheet, .backdrop, dialog[open]) .findbar { visibility: hidden; }
   .card-menu-wrap:has(.card-menu) { z-index: var(--z-pop); }
 }
+.doc-filter { margin: 0 0 16px; }

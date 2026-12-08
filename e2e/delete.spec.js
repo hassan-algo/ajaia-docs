@@ -33,7 +33,7 @@ test('delete: confirm dialog, Undo brings it back; deleting from the editor retu
   await page.getByRole('button', { name: 'Undo' }).click();
   await expect(card).toBeVisible();
   await page.waitForTimeout(5500);
-  expect(await status(page, id)).toBe(200);
+  await expect.poll(() => status(page, id)).toBe(200); // poll: a socket idle past the server's keep-alive can reset once
 
   // From the editor: back to the list, gone after the Undo window.
   await card.locator('a.doc-card').click();

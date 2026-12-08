@@ -389,7 +389,6 @@ function SharePanel({ doc, users, user, toast, onShares, onClose }) {
       const r = await api.share(doc.id, target, role);
       onShares(r.shares);
       setEmail('');
-      toast(`Shared with ${target} (${role === 'edit' ? 'can edit' : 'view only'})`, 'success');
     } catch (err) {
       toast(err.message, 'error');
     } finally {
@@ -402,7 +401,6 @@ function SharePanel({ doc, users, user, toast, onShares, onClose }) {
     try {
       const r = await api.unshare(doc.id, s.user_id);
       onShares(r.shares);
-      toast(`${s.name || s.email} no longer has access`);
     } catch (err) {
       onShares(before);
       toast(`Couldn't remove access. ${err.message}`, 'error');
@@ -656,7 +654,6 @@ export default function DocPage({ id, user, users, toast, onDelete }) {
       const copyTitle = `${(title.trim() || 'Untitled').slice(0, 100)} (my copy)`;
       const r = await api.createDoc(copyTitle, mine);
       takeTheirs();
-      toast(`Saved your version as “${copyTitle}”`);
       window.location.hash = `/doc/${r.document.id}`;
     } catch (e) {
       toast(`Couldn't copy. ${e.message}`, 'error');
