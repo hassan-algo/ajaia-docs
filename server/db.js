@@ -7,8 +7,8 @@ export const SEED_USERS = [
 ];
 
 export function createPool(connectionString) {
-  const ssl = process.env.PGSSL === '1' ? { rejectUnauthorized: false } : undefined;
-  return new pg.Pool({ connectionString, ssl, max: process.env.VERCEL ? 2 : 5 });
+  // TLS comes from the connection string (?sslmode=require for hosted Postgres).
+  return new pg.Pool({ connectionString, max: process.env.VERCEL ? 2 : 5 });
 }
 
 // Idempotent: safe to run on every boot. Tables are only created if missing,

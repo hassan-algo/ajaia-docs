@@ -20,6 +20,6 @@ export default defineConfig({
         command: 'node server/index.js',
         port,
         reuseExistingServer: false,
-        env: { PORT: String(port), DATABASE_URL: process.env.DATABASE_URL || 'memory', SESSION_SECRET: 'e2e-secret' },
+        env: { PORT: String(port), DATABASE_URL: process.env.DATABASE_URL || 'memory', SESSION_SECRET: 'e2e-secret-e2e-secret-e2e-secret-0123' },
       },
 });

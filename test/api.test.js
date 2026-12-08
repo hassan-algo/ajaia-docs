@@ -63,6 +63,8 @@ test('sharing: non-shared user gets 403, shared user can read; view-only cannot 
   assert.equal((await bob('PATCH', `/documents/${id}`, { content: '<p>hijack</p>' })).status, 403);
   // Unknown id is 404
   assert.equal((await bob('GET', '/documents/999999')).status, 404);
+  assert.equal((await bob('GET', '/documents/99999999999')).status, 400);
+  assert.equal((await bob('GET', '/documents/abc')).status, 400);
 
   // Only the owner can share
   assert.equal((await bob('POST', `/documents/${id}/shares`, { email: 'bob@demo.com' })).status, 403);

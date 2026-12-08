@@ -7,9 +7,12 @@ import { createPool, migrate, seedWelcomeDoc } from './db.js';
 export async function buildApp({ staticDir = null } = {}) {
   const isProd = process.env.NODE_ENV === 'production' || !!process.env.VERCEL;
   const databaseUrl = process.env.DATABASE_URL || process.env.POSTGRES_URL;
-  const sessionSecret = process.env.SESSION_SECRET || (isProd ? null : 'dev-only-secret');
   if (!databaseUrl) throw new Error('DATABASE_URL is not set. See README for setup.');
-  if (!sessionSecret) throw new Error('SESSION_SECRET is not set.');
+  const devOnly = process.env.NODE_ENV === 'development' || databaseUrl === 'memory';
+  const sessionSecret = process.env.SESSION_SECRET || (devOnly && !isProd ? 'dev-only-secret-not-for-production-use' : null);
+  if (!sessionSecret || sessionSecret.length < 32) {
+    throw new Error('SESSION_SECRET must be set to at least 32 characters.');
+  }
 
   let db;
   if (databaseUrl === 'memory') {

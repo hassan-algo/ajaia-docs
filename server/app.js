@@ -33,7 +33,7 @@ const titleSchema = z
 const contentSchema = z
   .string({ error: 'Content must be text' })
   .refine((s) => Buffer.byteLength(s, 'utf8') <= LIMITS.contentMaxBytes, 'Document is too large (max 1 MB)');
-const idSchema = z.coerce.number({ error: 'Invalid id' }).int().positive('Invalid id');
+const idSchema = z.coerce.number({ error: 'Invalid id' }).int('Invalid id').positive('Invalid id').max(2147483647, 'Invalid id');
 
 const schemas = {
   login: z.object({ email: z.string().trim().toLowerCase().email('Enter a valid email') }),

@@ -35,7 +35,7 @@ npm install
 npm run build                          # build the frontend into dist/
 DATABASE_URL=memory npm start          # quick try-out: in-memory Postgres emulator, data resets on restart
 # or, with a real Postgres:
-DATABASE_URL=postgres://user:pass@localhost:5432/ajaia SESSION_SECRET=change-me npm start
+DATABASE_URL=postgres://user:pass@localhost:5432/ajaia SESSION_SECRET=$(openssl rand -hex 32) npm start
 ```
 
 Open http://localhost:3000. Tables and demo users are created automatically on first start (the setup is idempotent).
@@ -45,7 +45,7 @@ For frontend hot reload, run `DATABASE_URL=memory npm start` in one terminal and
 | Env var | Required | Notes |
 |---|---|---|
 | `DATABASE_URL` | yes | Postgres connection string (`?sslmode=require` for hosted DBs), or `memory` |
-| `SESSION_SECRET` | in production | HMAC key for the session cookie |
+| `SESSION_SECRET` | yes, except with `DATABASE_URL=memory` | HMAC key for the session cookie, at least 32 characters |
 | `PORT` | no | Defaults to 3000 |
 
 ## Tests
