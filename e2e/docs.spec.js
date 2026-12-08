@@ -18,7 +18,7 @@ function section(page, title) {
 
 test('create, format, rename, autosave and reload: content persists', async ({ page }) => {
   await signIn(page, 'Alice Owner');
-  await page.getByRole('button', { name: '+ New document' }).click();
+  await page.getByRole('button', { name: 'New document', exact: true }).click();
   const editor = page.locator('.prose');
   await editor.click();
   await page.getByRole('button', { name: /^Heading 1/ }).click();
@@ -53,6 +53,11 @@ test('import a .md file into a new editable document; unsupported types are refu
     mimeType: 'text/markdown',
     buffer: Buffer.from('# Meeting notes\n\n- **Decision:** ship Friday\n- Owner: Alice\n'),
   });
+  // .txt/.md show a preview before the document is created
+  const preview = page.getByRole('dialog', { name: 'Import preview' });
+  await expect(preview).toBeVisible();
+  await expect(preview.frameLocator('iframe').locator('h1')).toHaveText('Meeting notes');
+  await preview.getByRole('button', { name: 'Create document' }).click();
   await expect(page.getByLabel('Document title')).toHaveValue('meeting-notes');
   await expect(page.locator('.prose h1')).toHaveText('Meeting notes');
   await expect(page.locator('.prose ul li strong')).toHaveText('Decision:');
@@ -64,7 +69,7 @@ test('import a .md file into a new editable document; unsupported types are refu
 
 test('share with Bob: it appears under "Shared with me"; Carol gets access denied', async ({ page }) => {
   await signIn(page, 'Alice Owner');
-  await page.getByRole('button', { name: '+ New document' }).click();
+  await page.getByRole('button', { name: 'New document', exact: true }).click();
   const title = page.getByLabel('Document title');
   await title.fill('Launch checklist');
   await page.locator('.prose').click();
@@ -93,4 +98,29 @@ test('share with Bob: it appears under "Shared with me"; Carol gets access denie
   await switchUser(page, 'carol@demo.com');
   await page.goto(docUrl);
   await expect(page.getByRole('heading', { name: 'Access denied' })).toBeVisible();
+});
+
+test('search filters the list; find in document highlights matches', async ({ page }) => {
+  await signIn(page, 'Alice Owner');
+  await page.getByRole('button', { name: 'New document', exact: true }).click();
+  await page.getByLabel('Document title').fill('Zebra findings');
+  await page.locator('.prose').click();
+  await page.keyboard.type('alpha beta alpha gamma alpha');
+  await expect(page.getByText('All changes saved')).toBeVisible({ timeout: 10_000 });
+
+  await page.getByRole('button', { name: 'Find in document' }).click();
+  await page.getByRole('searchbox', { name: 'Find in document' }).fill('alpha');
+  await expect(page.getByText('1 of 3')).toBeVisible();
+  await expect(page.locator('.find-hit')).toHaveCount(3);
+  await page.getByRole('button', { name: 'Next match' }).click();
+  await expect(page.getByText('2 of 3')).toBeVisible();
+
+  await page.goto('/');
+  const mine = section(page, 'My documents');
+  await expect(mine.getByText('Zebra findings')).toBeVisible();
+  await page.getByLabel('Search documents').fill('zebra');
+  await expect(mine.getByText('Zebra findings')).toBeVisible();
+  await page.getByLabel('Search documents').fill('no-such-document-xyz');
+  await expect(mine.getByText('Zebra findings')).toHaveCount(0);
+  await expect(mine.getByText(/No matches/)).toBeVisible();
 });

@@ -2,9 +2,31 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useEditor, useEditorState, EditorContent } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
 import { api, TITLE_MAX } from './api.js';
+import { Find, setFind } from './find.js';
+import { Avatar, Icon, MOBILE, useEscape, useMedia } from './ui.jsx';
 
-const isMac = typeof navigator !== 'undefined' && /Mac/.test(navigator.platform);
+const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform);
 const MOD = isMac ? '⌘' : 'Ctrl';
+
+// Keeps bottom-docked bars above the on-screen keyboard (iOS/Android visual viewport).
+function useKeyboardInset() {
+  useEffect(() => {
+    const vv = window.visualViewport;
+    if (!vv) return undefined;
+    const on = () => {
+      const inset = Math.max(0, window.innerHeight - vv.height - vv.offsetTop);
+      document.documentElement.style.setProperty('--kb', `${Math.round(inset)}px`);
+    };
+    on();
+    vv.addEventListener('resize', on);
+    vv.addEventListener('scroll', on);
+    return () => {
+      vv.removeEventListener('resize', on);
+      vv.removeEventListener('scroll', on);
+      document.documentElement.style.setProperty('--kb', '0px');
+    };
+  }, []);
+}
 
 function Toolbar({ editor }) {
   const s = useEditorState({
@@ -38,37 +60,103 @@ function Toolbar({ editor }) {
   );
   return (
     <div className="toolbar" role="toolbar" aria-label="Formatting">
-      <B on={(c) => c.undo()} label="↶" title={`Undo (${MOD}+Z)`} disabled={!s.canUndo} />
-      <B on={(c) => c.redo()} label="↷" title={`Redo (${MOD}+Shift+Z)`} disabled={!s.canRedo} />
-      <span className="sep" />
-      <B on={(c) => c.setParagraph()} label="Normal" title="Normal text" active={!s.h1 && !s.h2 && !s.h3} className="tool-text" />
+      <B on={(c) => c.undo()} label={<Icon name="undo" />} title={`Undo (${MOD}+Z)`} disabled={!s.canUndo} />
+      <B on={(c) => c.redo()} label={<Icon name="redo" />} title={`Redo (${MOD}+Shift+Z)`} disabled={!s.canRedo} />
+      <span className="sep" aria-hidden="true" />
+      <B on={(c) => c.setParagraph()} label="Text" title="Normal text" active={!s.h1 && !s.h2 && !s.h3} className="tool-text" />
       <B on={(c) => c.toggleHeading({ level: 1 })} label="H1" title={`Heading 1 (${MOD}+Alt+1)`} active={s.h1} />
       <B on={(c) => c.toggleHeading({ level: 2 })} label="H2" title={`Heading 2 (${MOD}+Alt+2)`} active={s.h2} />
       <B on={(c) => c.toggleHeading({ level: 3 })} label="H3" title={`Heading 3 (${MOD}+Alt+3)`} active={s.h3} />
-      <span className="sep" />
+      <span className="sep" aria-hidden="true" />
       <B on={(c) => c.toggleBold()} label={<b>B</b>} title={`Bold (${MOD}+B)`} active={s.bold} />
       <B on={(c) => c.toggleItalic()} label={<i>I</i>} title={`Italic (${MOD}+I)`} active={s.italic} />
       <B on={(c) => c.toggleUnderline()} label={<u>U</u>} title={`Underline (${MOD}+U)`} active={s.underline} />
-      <span className="sep" />
-      <B on={(c) => c.toggleBulletList()} label="• List" title={`Bulleted list (${MOD}+Shift+8)`} active={s.bullet} className="tool-text" />
-      <B on={(c) => c.toggleOrderedList()} label="1. List" title={`Numbered list (${MOD}+Shift+7)`} active={s.ordered} className="tool-text" />
+      <span className="sep" aria-hidden="true" />
+      <B on={(c) => c.toggleBulletList()} label={<Icon name="bullets" />} title={`Bulleted list (${MOD}+Shift+8)`} active={s.bullet} />
+      <B on={(c) => c.toggleOrderedList()} label={<Icon name="numbers" />} title={`Numbered list (${MOD}+Shift+7)`} active={s.ordered} />
     </div>
   );
 }
 
-function Editor({ initialContent, editable, onChange }) {
+function FindBar({ editor, onClose }) {
+  const [query, setQuery] = useState('');
+  const [state, setState] = useState({ index: 0, count: 0 });
+  const input = useRef(null);
+  useEffect(() => {
+    input.current?.focus();
+    return () => {
+      if (!editor.isDestroyed) setFind(editor, { query: '', index: 0 });
+    };
+  }, [editor]);
+  useEffect(() => {
+    const t = setTimeout(() => setState(setFind(editor, { query, index: 0 })), 120);
+    return () => clearTimeout(t);
+  }, [editor, query]);
+  useEffect(() => {
+    editor.view.dom.querySelector('.find-hit.is-current')?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  }, [editor, state]);
+  const step = (d) => state.count && setState(setFind(editor, { index: state.index + d }));
+  return (
+    <div className="findbar" role="search">
+      <Icon name="search" />
+      <input
+        ref={input}
+        type="search"
+        value={query}
+        onChange={(e) => setQuery(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            step(e.shiftKey ? -1 : 1);
+          } else if (e.key === 'Escape') {
+            e.preventDefault();
+            onClose();
+          }
+        }}
+        placeholder="Find in document"
+        aria-label="Find in document"
+      />
+      <span className="find-count" aria-live="polite">
+        {query ? (state.count ? `${state.index + 1} of ${state.count}` : 'No matches') : ''}
+      </span>
+      <button type="button" className="icon-btn" onClick={() => step(-1)} disabled={!state.count} aria-label="Previous match">
+        <Icon name="up" />
+      </button>
+      <button type="button" className="icon-btn" onClick={() => step(1)} disabled={!state.count} aria-label="Next match">
+        <Icon name="down" />
+      </button>
+      <button type="button" className="icon-btn" onClick={onClose} aria-label="Close find">
+        <Icon name="close" />
+      </button>
+    </div>
+  );
+}
+
+function Editor({ initialContent, editable, onChange, findOpen, setFindOpen }) {
   const editor = useEditor({
-    extensions: [StarterKit.configure({ link: { openOnClick: false } })],
+    extensions: [StarterKit.configure({ link: { openOnClick: false } }), Find],
     content: initialContent || '<p></p>',
     editable,
     immediatelyRender: true,
     editorProps: { attributes: { class: 'prose', 'aria-label': 'Document body' } },
     onUpdate: ({ editor: e }) => onChange(e.getHTML()),
   });
+  useEffect(() => {
+    const onKey = (e) => {
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === 'f') {
+        e.preventDefault();
+        setFindOpen(true);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [setFindOpen]);
   if (!editor) return null;
   return (
     <>
-      {editable && <Toolbar editor={editor} />}
+      {findOpen && <FindBar editor={editor} onClose={() => (setFindOpen(false), editable && editor.commands.focus())} />}
+      {editable && !findOpen && <Toolbar editor={editor} />}
+      {editable && findOpen && <div className="toolbar-spacer" />}
       <div className="page" onClick={() => editable && !editor.isFocused && editor.commands.focus()}>
         <EditorContent editor={editor} />
       </div>
@@ -81,18 +169,104 @@ function SaveStatus({ status, savedAt, onRetry }) {
   if (status === 'dirty') return <span className="save dirty">Unsaved changes</span>;
   if (status === 'error')
     return (
-      <span className="save error">
-        Not saved. <button className="linklike" onClick={onRetry}>Retry</button>
+      <span className="save error" role="alert">
+        Not saved.{' '}
+        <button className="linklike" onClick={onRetry}>
+          Try again
+        </button>
       </span>
     );
   return (
-    <span className="save saved" title={savedAt ? new Date(savedAt).toLocaleString() : ''}>
-      ✓ All changes saved
+    <span className="save saved" title={savedAt ? `Last saved ${new Date(savedAt).toLocaleString()}` : ''}>
+      <Icon name="check" size={14} /> All changes saved
     </span>
   );
 }
 
-function SharePanel({ doc, users, user, toast, onShares }) {
+// A panel that is a popover/sidebar on desktop and a bottom sheet on phones.
+function Sheet({ mobile, open, onClose, label, className, as = 'div', children }) {
+  useEscape(open && (mobile || as !== 'aside'), onClose);
+  const ref = useRef(null);
+  useEffect(() => {
+    if (open && mobile) ref.current?.querySelector('input, button, a, select')?.focus();
+  }, [open, mobile]);
+  if (!open) return null;
+  const Tag = as;
+  return (
+    <>
+      {mobile && <div className="backdrop" onClick={onClose} aria-hidden="true" />}
+      <Tag
+        ref={ref}
+        className={`${className} ${mobile ? 'sheet' : ''}`}
+        role={mobile ? 'dialog' : undefined}
+        aria-modal={mobile ? 'true' : undefined}
+        aria-label={label}
+      >
+        {mobile && <span className="sheet-grip" aria-hidden="true" />}
+        {children}
+      </Tag>
+    </>
+  );
+}
+
+function DownloadMenu({ doc, mobile }) {
+  const [open, setOpen] = useState(false);
+  const btn = useRef(null);
+  const menu = useRef(null);
+  const close = useCallback(() => {
+    setOpen(false);
+    btn.current?.focus();
+  }, []);
+  useEffect(() => {
+    if (!open || mobile) return undefined;
+    menu.current?.querySelector('a')?.focus();
+    const onDown = (e) => !menu.current?.contains(e.target) && !btn.current?.contains(e.target) && setOpen(false);
+    document.addEventListener('pointerdown', onDown);
+    return () => document.removeEventListener('pointerdown', onDown);
+  }, [open, mobile]);
+  const items = [
+    ['docx', 'Word document', '.docx'],
+    ['md', 'Markdown', '.md'],
+    ['html', 'Web page', '.html'],
+  ];
+  const onKey = (e) => {
+    const links = [...menu.current.querySelectorAll('a')];
+    const i = links.indexOf(document.activeElement);
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      links[(i + (e.key === 'ArrowDown' ? 1 : -1) + links.length) % links.length].focus();
+    }
+  };
+  return (
+    <div className="menu-wrap">
+      <button
+        ref={btn}
+        className="btn btn-quiet"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+        aria-label="Download"
+        title="Download"
+      >
+        <Icon name="download" /> <span className="btn-label">Download</span>
+      </button>
+      <Sheet mobile={mobile} open={open} onClose={close} label="Download as" className="menu">
+        <div ref={menu} role="menu" aria-label="Download as" onKeyDown={onKey}>
+          {mobile && <h3 className="sheet-title">Download “{doc.title}”</h3>}
+          {items.map(([fmt, name, ext]) => (
+            <a key={fmt} role="menuitem" className="menu-item" href={api.exportUrl(doc.id, fmt)} download onClick={() => setOpen(false)}>
+              <Icon name="doc" />
+              <span className="grow">{name}</span>
+              <span className="muted small">{ext}</span>
+            </a>
+          ))}
+        </div>
+      </Sheet>
+    </div>
+  );
+}
+
+function SharePanel({ doc, users, user, toast, onShares, mobile, onClose }) {
   const [email, setEmail] = useState('');
   const [role, setRole] = useState('edit');
   const [busy, setBusy] = useState(false);
@@ -114,26 +288,36 @@ function SharePanel({ doc, users, user, toast, onShares }) {
     }
   }
   async function remove(s) {
+    const before = shares;
+    onShares(shares.filter((x) => x.user_id !== s.user_id)); // optimistic
     try {
       const r = await api.unshare(doc.id, s.user_id);
       onShares(r.shares);
-      toast(`Removed access for ${s.email}`);
+      toast(`${s.name || s.email} no longer has access`);
     } catch (err) {
-      toast(err.message, 'error');
+      onShares(before);
+      toast(`Couldn't remove access. ${err.message}`, 'error');
     }
   }
   const suggestions = users.filter((u) => u.email !== user.email && !shares.some((s) => s.email === u.email));
   return (
-    <aside className="share">
-      <h3>Share</h3>
+    <>
+      <div className="share-head">
+        <h3>Share “{doc.title}”</h3>
+        <button type="button" className="icon-btn" onClick={onClose} aria-label="Close sharing">
+          <Icon name="close" />
+        </button>
+      </div>
       <form onSubmit={submit} className="share-form">
         <input
           type="email"
           list="share-users"
-          placeholder="name@demo.com"
+          placeholder="Email, e.g. bob@demo.com"
           value={email}
           onChange={(e) => setEmail(e.target.value)}
           aria-label="Email to share with"
+          autoComplete="off"
+          autoCapitalize="none"
           required
         />
         <datalist id="share-users">
@@ -148,21 +332,35 @@ function SharePanel({ doc, users, user, toast, onShares }) {
           <option value="view">View only</option>
         </select>
         <button className="btn btn-primary" disabled={busy || !email.trim()}>
-          Add person
+          {busy ? 'Adding…' : 'Add person'}
         </button>
       </form>
+      {suggestions.length > 0 && (
+        <div className="suggest" aria-label="Suggested people">
+          {suggestions.map((u) => (
+            <button key={u.email} type="button" className="chip" onClick={() => setEmail(u.email)}>
+              <Avatar name={u.name} email={u.email} size="xs" /> {u.name.split(' ')[0]}
+            </button>
+          ))}
+        </div>
+      )}
+      <h4 className="share-sub">People with access</h4>
       <ul className="share-list">
         <li>
-          <span className="avatar sm">{user.name[0]}</span>
+          <Avatar name={user.name} email={user.email} size="sm" />
           <span className="grow">
-            {user.email} <span className="muted small">(you)</span>
+            <span className="share-name">{user.name} (you)</span>
+            <span className="muted small ellipsis">{user.email}</span>
           </span>
           <span className="muted small">Owner</span>
         </li>
         {shares.map((s) => (
           <li key={s.user_id}>
-            <span className="avatar sm">{s.name[0]}</span>
-            <span className="grow">{s.email}</span>
+            <Avatar name={s.name} email={s.email} size="sm" />
+            <span className="grow">
+              <span className="share-name">{s.name}</span>
+              <span className="muted small ellipsis">{s.email}</span>
+            </span>
             <span className="muted small">{s.role === 'edit' ? 'Can edit' : 'View only'}</span>
             <button className="btn btn-ghost small" onClick={() => remove(s)} aria-label={`Remove ${s.email}`}>
               Remove
@@ -170,22 +368,25 @@ function SharePanel({ doc, users, user, toast, onShares }) {
           </li>
         ))}
       </ul>
-      {shares.length === 0 && <p className="muted small">Only you can open this document.</p>}
-    </aside>
+      {shares.length === 0 && <p className="muted small share-note">Only you can open this document.</p>}
+    </>
   );
 }
 
 export default function DocPage({ id, user, users, toast }) {
+  const mobile = useMedia(MOBILE);
   const [doc, setDoc] = useState(null);
   const [error, setError] = useState(null);
   const [title, setTitle] = useState('');
   const [titleError, setTitleError] = useState('');
   const [status, setStatus] = useState('saved');
   const [savedAt, setSavedAt] = useState(null);
-  const [showShare, setShowShare] = useState(() => window.innerWidth > 900);
+  const [showShare, setShowShare] = useState(() => window.innerWidth > 1100);
+  const [findOpen, setFindOpen] = useState(false);
   const pending = useRef({});
   const timer = useRef(null);
   const inFlight = useRef(false);
+  useKeyboardInset();
 
   useEffect(() => {
     api
@@ -216,7 +417,7 @@ export default function DocPage({ id, user, users, toast }) {
     } catch (e) {
       pending.current = { ...patch, ...pending.current };
       setStatus('error');
-      toast(e.message, 'error');
+      toast(`Changes not saved. ${e.message}`, 'error');
     } finally {
       inFlight.current = false;
     }
@@ -262,45 +463,61 @@ export default function DocPage({ id, user, users, toast }) {
     };
   }, [title]);
 
+  const closeShare = useCallback(() => setShowShare(false), []);
+
   if (error) {
+    const heading = error.status === 403 ? 'Access denied' : error.status === 404 ? 'Document not found' : 'Something went wrong';
     const msg =
       error.status === 403
-        ? "You don't have access to this document. Ask its owner to share it with you."
+        ? "You don't have access to this document. Ask the owner to share it with you."
         : error.status === 404
-          ? 'This document does not exist (it may have been deleted).'
-          : error.message;
+          ? 'This document does not exist or has been deleted.'
+          : `The document couldn't be loaded. ${error.message}`;
     return (
       <main className="center-panel">
-        <h2>{error.status === 403 ? 'Access denied' : error.status === 404 ? 'Not found' : 'Something went wrong'}</h2>
+        <h2>{heading}</h2>
         <p className="muted">{msg}</p>
         <a className="btn" href="#/">
-          ← Back to documents
+          <Icon name="back" /> Back to documents
         </a>
       </main>
     );
   }
-  if (!doc) return <div className="center muted">Loading document…</div>;
+  if (!doc)
+    return (
+      <main className="docpage" aria-busy="true">
+        <div className="docbar">
+          <span className="skeleton skel-line" style={{ width: 220 }} />
+        </div>
+        <div className="page page-skel" aria-label="Loading document">
+          <span className="skeleton skel-line" style={{ width: '60%', height: 28 }} />
+          <span className="skeleton skel-line" />
+          <span className="skeleton skel-line" />
+          <span className="skeleton skel-line short" />
+        </div>
+      </main>
+    );
 
   const isOwner = doc.role === 'owner';
   const editable = doc.role !== 'view';
 
   async function remove() {
-    if (!window.confirm(`Delete "${doc.title}"? This cannot be undone.`)) return;
+    if (!window.confirm(`Delete “${doc.title}”? This can't be undone.`)) return;
     try {
       await api.deleteDoc(doc.id);
       pending.current = {};
-      toast('Document deleted');
+      toast(`Deleted “${doc.title}”`);
       window.location.hash = '/';
     } catch (e) {
-      toast(e.message, 'error');
+      toast(`Couldn't delete. ${e.message}`, 'error');
     }
   }
 
   return (
-    <main className="docpage">
+    <main className={`docpage ${editable ? 'is-editable' : 'is-readonly'} ${findOpen ? 'find-open' : ''}`}>
       <div className="docbar">
-        <a className="btn btn-ghost" href="#/" aria-label="Back to documents">
-          ←
+        <a className="icon-btn" href="#/" aria-label="Back to documents" title="Back to documents">
+          <Icon name="back" size={20} />
         </a>
         <div className="title-wrap">
           <input
@@ -309,10 +526,11 @@ export default function DocPage({ id, user, users, toast }) {
             maxLength={TITLE_MAX}
             readOnly={!editable}
             aria-label="Document title"
+            aria-invalid={titleError ? 'true' : undefined}
             onChange={(e) => {
               const v = e.target.value;
               setTitle(v);
-              if (!v.trim()) return setTitleError('Title cannot be empty');
+              if (!v.trim()) return setTitleError('Add a title');
               setTitleError('');
               queue({ title: v.trim() });
             }}
@@ -332,29 +550,62 @@ export default function DocPage({ id, user, users, toast }) {
               <span className="save">View only</span>
             )}
             {!isOwner && (
-              <span className="muted small">
-                · Shared with you by {doc.owner.email} ({doc.role === 'edit' ? 'can edit' : 'view only'})
+              <span className="shared-note">
+                <Icon name="users" size={14} /> Shared with you by {doc.owner.email} ({doc.role === 'edit' ? 'can edit' : 'view only'})
               </span>
             )}
           </div>
         </div>
-        {isOwner && (
-          <div className="docbar-actions">
-            <button className="btn btn-primary" onClick={() => setShowShare((v) => !v)}>
-              Share{doc.shares?.length ? ` · ${doc.shares.length}` : ''}
+        <div className="docbar-actions">
+          <button
+            className="btn btn-quiet"
+            onClick={() => setFindOpen((v) => !v)}
+            aria-pressed={findOpen}
+            aria-label="Find in document"
+            title={`Find (${MOD}+F)`}
+          >
+            <Icon name="search" />
+          </button>
+          <DownloadMenu doc={{ ...doc, title }} mobile={mobile} />
+          {isOwner && (
+            <button
+              className="btn btn-quiet btn-danger-quiet"
+              onClick={remove}
+              aria-label="Delete document"
+              title="Delete document"
+            >
+              <Icon name="trash" />
             </button>
-            <button className="btn btn-ghost" onClick={remove} title="Delete document">
-              Delete
+          )}
+          {isOwner && (
+            <button className="btn btn-primary share-btn" onClick={() => setShowShare((v) => !v)} aria-expanded={showShare}>
+              <Icon name="share" /> Share{doc.shares?.length ? <span className="pill">{doc.shares.length}</span> : null}
             </button>
-          </div>
-        )}
-      </div>
-      <div className={`doc-layout ${isOwner && showShare ? 'with-share' : ''}`}>
-        <div className="editor-col">
-          <Editor initialContent={doc.content} editable={editable} onChange={(html) => queue({ content: html })} />
+          )}
         </div>
-        {isOwner && showShare && (
-          <SharePanel doc={doc} users={users} user={user} toast={toast} onShares={(shares) => setDoc((d) => ({ ...d, shares }))} />
+      </div>
+      <div className={`doc-layout ${isOwner && showShare && !mobile ? 'with-share' : ''}`}>
+        <div className="editor-col">
+          <Editor
+            initialContent={doc.content}
+            editable={editable}
+            onChange={(html) => queue({ content: html })}
+            findOpen={findOpen}
+            setFindOpen={setFindOpen}
+          />
+        </div>
+        {isOwner && (
+          <Sheet as="aside" mobile={mobile} open={showShare} onClose={closeShare} label="Share" className="share">
+            <SharePanel
+              doc={{ ...doc, title }}
+              users={users}
+              user={user}
+              toast={toast}
+              mobile={mobile}
+              onClose={closeShare}
+              onShares={(shares) => setDoc((d) => ({ ...d, shares }))}
+            />
+          </Sheet>
         )}
       </div>
     </main>

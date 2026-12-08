@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useDeferredValue, useEffect, useRef, useState } from 'react';
 import { api, IMPORT_ACCEPT, IMPORT_HINT, MAX_IMPORT_BYTES } from './api.js';
 import DocPage from './DocPage.jsx';
+import { Avatar, Icon, timeAgo } from './ui.jsx';
 
 function useHashRoute() {
   const [hash, setHash] = useState(window.location.hash);
@@ -21,33 +22,33 @@ function Toasts({ toasts, dismiss }) {
   return (
     <div className="toasts" role="status" aria-live="polite">
       {toasts.map((t) => (
-        <div key={t.id} className={`toast toast-${t.kind}`} onClick={() => dismiss(t.id)}>
-          {t.text}
+        <div key={t.id} className={`toast toast-${t.kind}`}>
+          <span className="grow">{t.text}</span>
+          <button className="toast-x" onClick={() => dismiss(t.id)} aria-label="Dismiss notification">
+            <Icon name="close" size={16} />
+          </button>
         </div>
       ))}
     </div>
   );
 }
 
-function formatWhen(iso) {
-  const d = new Date(iso);
-  const sameDay = d.toDateString() === new Date().toDateString();
-  return sameDay ? d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : d.toLocaleDateString();
-}
-
 function Login({ users, onLogin }) {
   return (
-    <div className="login">
+    <main className="login">
       <div className="login-card">
         <div className="brand brand-lg">
           <span className="logo" aria-hidden="true" /> Ajaia Docs
         </div>
-        <p className="muted">Demo sign-in: pick a seeded account. (Mock login: no passwords in this prototype.)</p>
+        <h1 className="login-title">Sign in</h1>
+        <p className="muted">Choose a demo account. This prototype uses mock sign-in, so there is no password.</p>
         <div className="login-users">
+          {users.length === 0 &&
+            [0, 1, 2].map((i) => <div key={i} className="skeleton login-skel" aria-hidden="true" />)}
           {users.map((u) => (
             <button key={u.email} className="login-user" onClick={() => onLogin(u.email)}>
-              <span className="avatar">{u.name[0]}</span>
-              <span>
+              <Avatar name={u.name} email={u.email} size="lg" />
+              <span className="grow">
                 <strong>{u.name}</strong>
                 <span className="muted small">{u.email}</span>
               </span>
@@ -55,72 +56,246 @@ function Login({ users, onLogin }) {
           ))}
         </div>
       </div>
-    </div>
+    </main>
   );
 }
 
-function DocList({ lists, loading, onCreate, onImport, busy }) {
-  const fileRef = useRef(null);
-  const Section = ({ title, docs, shared, empty }) => (
-    <section className="doc-section">
-      <h2>
-        {title} <span className="count">{docs.length}</span>
+function plainOwner(d) {
+  if (!d.owner) return null;
+  if (typeof d.owner === 'string') return { email: d.owner, name: d.ownerName || d.owner.split('@')[0] };
+  return d.owner;
+}
+
+function DocCard({ d, shared }) {
+  const owner = plainOwner(d);
+  const people = d.sharedWith || [];
+  const snippet = (d.snippet || '').trim();
+  return (
+    <li>
+      <a className={`doc-card ${shared ? 'is-shared' : ''}`} href={`#/doc/${d.id}`}>
+        <span className="doc-thumb" aria-hidden="true">
+          {snippet ? <span className="thumb-text">{snippet}</span> : <span className="thumb-empty">Blank document</span>}
+        </span>
+        <span className="doc-info">
+          <span className="doc-title">{d.title}</span>
+          <span className="doc-meta">
+            {shared && owner ? (
+              <span className="doc-owner">
+                <Avatar name={owner.name} email={owner.email} size="xs" />
+                <span className="ellipsis">{owner.name}</span>
+              </span>
+            ) : null}
+            <span className="muted">Edited {timeAgo(d.updatedAt)}</span>
+          </span>
+          <span className="doc-tags">
+            {shared ? (
+              <span className="tag tag-shared">
+                <Icon name="users" size={14} /> {d.role === 'view' ? 'View only' : 'Can edit'}
+              </span>
+            ) : people.length ? (
+              <span className="tag tag-shared" title={people.map((p) => p.email).join(', ')}>
+                <Icon name="users" size={14} /> Shared
+                <span className="avatar-stack">
+                  {people.slice(0, 3).map((p) => (
+                    <Avatar key={p.email} name={p.name} email={p.email} size="xs" />
+                  ))}
+                  {people.length > 3 && <span className="avatar avatar-xs avatar-more">+{people.length - 3}</span>}
+                </span>
+              </span>
+            ) : (
+              <span className="tag">
+                <Icon name="lock" size={14} /> Private
+              </span>
+            )}
+          </span>
+        </span>
+      </a>
+    </li>
+  );
+}
+
+function Section({ id, title, docs, shared, empty, loading }) {
+  return (
+    <section className="doc-section" id={id} aria-labelledby={`${id}-h`}>
+      <h2 id={`${id}-h`}>
+        {title} {!loading && <span className="count">{docs.length}</span>}
       </h2>
-      {docs.length === 0 ? (
-        <p className="empty">{empty}</p>
+      {loading ? (
+        <ul className="doc-grid" aria-busy="true" aria-label="Loading documents">
+          {[0, 1, 2].map((i) => (
+            <li key={i}>
+              <div className="doc-card skeleton-card" aria-hidden="true">
+                <span className="doc-thumb skeleton" />
+                <span className="doc-info">
+                  <span className="skeleton skel-line" />
+                  <span className="skeleton skel-line short" />
+                </span>
+              </div>
+            </li>
+          ))}
+        </ul>
+      ) : docs.length === 0 ? (
+        <div className="empty">{empty}</div>
       ) : (
         <ul className="doc-grid">
           {docs.map((d) => (
-            <li key={d.id}>
-              <a className="doc-card" href={`#/doc/${d.id}`}>
-                <span className="doc-icon" aria-hidden="true" />
-                <span className="doc-title">{d.title}</span>
-                <span className="muted small">
-                  {shared ? `${d.owner} · ${d.role === 'view' ? 'view only' : 'can edit'}` : 'Edited'}{' '}
-                  {shared ? '' : formatWhen(d.updatedAt)}
-                </span>
-              </a>
-            </li>
+            <DocCard key={d.id} d={d} shared={shared} />
           ))}
         </ul>
       )}
     </section>
   );
+}
+
+function ImportPreview({ preview, onCancel, onConfirm, busy }) {
+  const ref = useRef(null);
+  useEffect(() => {
+    const dlg = ref.current;
+    if (preview && dlg && !dlg.open) dlg.showModal();
+    if (!preview && dlg?.open) dlg.close();
+  }, [preview]);
+  const srcDoc = preview
+    ? `<!doctype html><meta charset="utf-8"><style>body{font:15px/1.6 -apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#37352f;margin:20px;word-wrap:break-word}h1{font-size:24px}h2{font-size:20px}h3{font-size:17px}h1,h2,h3{color:#1a1a1a;line-height:1.3}code,pre{background:#f1efec;border-radius:4px}pre{padding:10px;overflow:auto}img{max-width:100%}</style>${preview.html}`
+    : '';
   return (
-    <main className="home">
-      <div className="home-actions">
-        <button className="btn btn-primary" onClick={onCreate} disabled={busy}>
-          + New document
-        </button>
-        <button className="btn" onClick={() => fileRef.current?.click()} disabled={busy}>
-          Import file
-        </button>
-        <input
-          ref={fileRef}
-          type="file"
-          accept={IMPORT_ACCEPT}
-          hidden
-          onChange={(e) => {
-            const f = e.target.files?.[0];
-            e.target.value = '';
-            if (f) onImport(f);
-          }}
-        />
-        <span className="muted small">{IMPORT_HINT}. Each import becomes a new editable document.</span>
-      </div>
-      {loading ? (
-        <p className="muted">Loading documents…</p>
-      ) : (
-        <>
-          <Section title="My documents" docs={lists.owned} empty="No documents yet. Create one or import a file." />
-          <Section
-            title="Shared with me"
-            docs={lists.shared}
-            shared
-            empty="Nothing shared with you yet. When someone shares a document, it appears here."
-          />
-        </>
+    <dialog ref={ref} className="modal" aria-labelledby="import-h" onCancel={(e) => (e.preventDefault(), onCancel())}>
+      {preview && (
+        <form method="dialog" className="modal-inner" onSubmit={(e) => (e.preventDefault(), onConfirm())}>
+          <div className="modal-head">
+            <div className="grow">
+              <h2 id="import-h">Import preview</h2>
+              <p className="muted small ellipsis">
+                {preview.file.name} becomes a new document titled “{preview.title}”.
+              </p>
+            </div>
+            <button type="button" className="icon-btn" onClick={onCancel} aria-label="Close preview">
+              <Icon name="close" />
+            </button>
+          </div>
+          <iframe className="import-frame" title="Imported content preview" sandbox="" srcDoc={srcDoc} />
+          <div className="modal-actions">
+            <button type="button" className="btn" onClick={onCancel}>
+              Cancel
+            </button>
+            <button type="submit" className="btn btn-primary" disabled={busy} autoFocus>
+              {busy ? 'Creating…' : 'Create document'}
+            </button>
+          </div>
+        </form>
       )}
+    </dialog>
+  );
+}
+
+function escapeHtml(s) {
+  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+async function buildPreview(file, ext) {
+  const text = (await file.text()).replace(/^﻿/, '');
+  let html;
+  if (ext === '.md') {
+    const { marked } = await import('marked');
+    html = marked.parse(text, { async: false });
+  } else {
+    html = text
+      .split(/\r?\n\s*\r?\n/)
+      .map((p) => p.trim())
+      .filter(Boolean)
+      .map((p) => `<p>${escapeHtml(p).replace(/\r?\n/g, '<br>')}</p>`)
+      .join('');
+  }
+  if (!html.trim()) html = '<p style="color:#787671">This file is empty.</p>';
+  return { file, html, title: file.name.replace(/\.[^.]+$/, '').trim() || 'Imported document' };
+}
+
+function matches(d, q) {
+  return `${d.title} ${d.snippet || ''}`.toLowerCase().includes(q);
+}
+
+function DocList({ lists, loading, onCreate, onPickFile, busy, tab, setTab }) {
+  const [query, setQuery] = useState('');
+  const q = useDeferredValue(query.trim().toLowerCase());
+  const owned = q ? lists.owned.filter((d) => matches(d, q)) : lists.owned;
+  const shared = q ? lists.shared.filter((d) => matches(d, q)) : lists.shared;
+  const noHit = (label) => (
+    <>
+      <strong>No matches for “{query.trim()}”</strong>
+      <span className="muted">Nothing in {label} has that in its title or opening text.</span>
+    </>
+  );
+  return (
+    <main className={`home tab-${tab}`}>
+      <div className="home-head">
+        <div>
+          <h1 className="home-title">Documents</h1>
+          <p className="muted small home-hint">{IMPORT_HINT}. Imports open as new, editable documents.</p>
+        </div>
+        <div className="home-actions">
+          <button className="btn" onClick={onPickFile} disabled={busy}>
+            <Icon name="upload" /> Import file
+          </button>
+          <button className="btn btn-primary" onClick={onCreate} disabled={busy}>
+            <Icon name="plus" /> New document
+          </button>
+        </div>
+      </div>
+      <div className="search">
+        <Icon name="search" />
+        <input
+          type="search"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          placeholder="Search by title or text"
+          aria-label="Search documents"
+        />
+      </div>
+      <Section
+        id="owned"
+        title="My documents"
+        docs={owned}
+        loading={loading}
+        empty={
+          q ? noHit('your documents') : <>
+            <strong>No documents yet</strong>
+            <span className="muted">Start a blank document or import a .txt, .md or .docx file.</span>
+            <button className="btn btn-primary" onClick={onCreate} disabled={busy}>
+              <Icon name="plus" /> Create your first document
+            </button>
+          </>
+        }
+      />
+      <Section
+        id="shared"
+        title="Shared with me"
+        docs={shared}
+        shared
+        loading={loading}
+        empty={
+          q ? noHit('shared documents') : <>
+            <strong>Nothing shared with you yet</strong>
+            <span className="muted">Documents other people share with you appear here.</span>
+          </>
+        }
+      />
+      <nav className="bottom-nav" aria-label="Documents">
+        <button className={`nav-item ${tab === 'owned' ? 'is-current' : ''}`} aria-current={tab === 'owned' ? 'page' : undefined} onClick={() => setTab('owned')}>
+          <Icon name="doc" size={20} />
+          <span>My docs</span>
+        </button>
+        <button className={`nav-item ${tab === 'shared' ? 'is-current' : ''}`} aria-current={tab === 'shared' ? 'page' : undefined} onClick={() => setTab('shared')}>
+          <Icon name="users" size={20} />
+          <span>Shared{lists.shared.length ? ` (${lists.shared.length})` : ''}</span>
+        </button>
+        <button className="nav-item" onClick={onPickFile} disabled={busy}>
+          <Icon name="upload" size={20} />
+          <span>Import</span>
+        </button>
+        <button className="nav-item nav-new" onClick={onCreate} disabled={busy} aria-label="New document">
+          <Icon name="plus" size={22} />
+          <span>New</span>
+        </button>
+      </nav>
     </main>
   );
 }
@@ -133,11 +308,14 @@ export default function App() {
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [toasts, setToasts] = useState([]);
+  const [tab, setTab] = useState('owned');
+  const [preview, setPreview] = useState(null);
+  const fileRef = useRef(null);
 
   const toast = useCallback((text, kind = 'info') => {
     const id = Math.random().toString(36).slice(2);
     setToasts((t) => [...t, { id, text, kind }]);
-    setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), 4000);
+    setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), kind === 'error' ? 6000 : 4000);
   }, []);
 
   useEffect(() => {
@@ -153,7 +331,7 @@ export default function App() {
       setLists(await api.listDocs());
     } catch (e) {
       if (e.status === 401) setUser(null);
-      else toast(e.message, 'error');
+      else toast(`Couldn't load your documents. ${e.message}`, 'error');
     } finally {
       setLoading(false);
     }
@@ -168,6 +346,7 @@ export default function App() {
       const r = await api.login(email);
       setLoading(true);
       setUser(r.user);
+      setTab('owned');
       go('/');
       toast(`Signed in as ${r.user.name}`);
     } catch (e) {
@@ -187,61 +366,100 @@ export default function App() {
       const r = await api.createDoc();
       go(`/doc/${r.document.id}`);
     } catch (e) {
-      toast(e.message, 'error');
+      toast(`Couldn't create a document. ${e.message}`, 'error');
     } finally {
       setBusy(false);
     }
   }
 
-  async function importFile(file) {
-    const ext = file.name.toLowerCase().match(/\.[^.]+$/)?.[0];
-    if (!['.txt', '.md', '.docx'].includes(ext)) return toast(`Unsupported file type. ${IMPORT_HINT}.`, 'error');
-    if (file.size > MAX_IMPORT_BYTES) return toast('File is too large (max 1 MB).', 'error');
+  async function upload(file) {
     setBusy(true);
     try {
       const r = await api.importFile(file);
-      toast(`Imported "${r.document.title}"`, 'success');
+      setPreview(null);
+      toast(`Imported “${r.document.title}”`, 'success');
       go(`/doc/${r.document.id}`);
     } catch (e) {
-      toast(e.message, 'error');
+      toast(`Import failed. ${e.message}`, 'error');
     } finally {
       setBusy(false);
     }
   }
 
-  if (user === undefined) return <div className="center muted">Loading…</div>;
+  async function pickFile(file) {
+    const ext = file.name.toLowerCase().match(/\.[^.]+$/)?.[0];
+    if (!['.txt', '.md', '.docx'].includes(ext)) return toast(`Unsupported file type. ${IMPORT_HINT}.`, 'error');
+    if (file.size > MAX_IMPORT_BYTES) return toast('That file is over 1 MB. Choose a smaller file.', 'error');
+    // .docx needs server-side conversion: import it straight away and the editor is the preview.
+    if (ext === '.docx') return upload(file);
+    try {
+      setPreview(await buildPreview(file, ext));
+    } catch {
+      upload(file);
+    }
+  }
+
+  if (user === undefined)
+    return (
+      <div className="center muted" aria-busy="true">
+        Loading…
+      </div>
+    );
 
   return (
     <>
       {user === null ? (
         <Login users={users} onLogin={login} />
       ) : (
-        <div className="app">
+        <div className={`app ${docId ? 'in-doc' : 'in-home'}`}>
           <header className="topbar">
-            <a className="brand" href="#/">
-              <span className="logo" aria-hidden="true" /> Ajaia Docs
+            <a className="brand" href="#/" aria-label="Ajaia Docs home">
+              <span className="logo" aria-hidden="true" /> <span className="brand-name">Ajaia Docs</span>
             </a>
             <div className="userbox">
-              <label className="muted small" htmlFor="user-switch">
+              <label className="muted small userbox-label" htmlFor="user-switch">
                 Signed in as
               </label>
-              <select id="user-switch" value={user.email} onChange={(e) => login(e.target.value)}>
-                {users.map((u) => (
-                  <option key={u.email} value={u.email}>
-                    {u.name} ({u.email})
-                  </option>
-                ))}
-              </select>
-              <button className="btn btn-ghost small" onClick={logout}>
-                Sign out
+              <span className="select-wrap">
+                <Avatar name={user.name} email={user.email} size="sm" />
+                <select id="user-switch" value={user.email} onChange={(e) => login(e.target.value)}>
+                  {users.map((u) => (
+                    <option key={u.email} value={u.email}>
+                      {u.name}
+                    </option>
+                  ))}
+                </select>
+              </span>
+              <button className="btn btn-ghost signout" onClick={logout} aria-label="Sign out">
+                <Icon name="logout" /> <span className="signout-text">Sign out</span>
               </button>
             </div>
           </header>
           {docId ? (
             <DocPage key={`${docId}-${user.id}`} id={docId} user={user} users={users} toast={toast} />
           ) : (
-            <DocList lists={lists} loading={loading} onCreate={create} onImport={importFile} busy={busy} />
+            <DocList
+              lists={lists}
+              loading={loading}
+              onCreate={create}
+              onPickFile={() => fileRef.current?.click()}
+              busy={busy}
+              tab={tab}
+              setTab={setTab}
+            />
           )}
+          <input
+            ref={fileRef}
+            type="file"
+            accept={IMPORT_ACCEPT}
+            hidden
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              e.target.value = '';
+              if (f) pickFile(f);
+            }}
+          />
+          <ImportPreview preview={preview} busy={busy} onCancel={() => setPreview(null)} onConfirm={() => upload(preview.file)} />
         </div>
       )}
       <Toasts toasts={toasts} dismiss={(id) => setToasts((t) => t.filter((x) => x.id !== id))} />
