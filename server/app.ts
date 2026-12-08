@@ -471,7 +471,7 @@ export function createApp({ db, sessionSecret, isProd = false, staticDir = null,
   // --- static frontend (production build) ---
   if (staticDir && fs.existsSync(staticDir)) {
     app.use(express.static(staticDir, { index: false, maxAge: '1h' }));
-    app.get(/^\/(?!api\/).*/, (_req, res) => res.sendFile(path.join(staticDir, 'index.html')));
+    app.get(/^\/(?!api\/).*/, (_req, res) => res.sendFile('index.html', { root: staticDir }));
   }
 
   // --- errors: JSON {error, requestId}; never a stack trace to clients ---
