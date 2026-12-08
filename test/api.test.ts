@@ -323,3 +323,39 @@ test('presence: editors see each other; outsiders get 403', async () => {
   assert.equal((await bob('DELETE', `/documents/${id}/presence`)).status, 200);
   assert.deepEqual((await alice('POST', `/documents/${id}/presence`)).body.editors, []);
 });
+
+test('delete: only the owner can delete (403 otherwise); afterwards it is gone (404) for everyone', async () => {
+  const alice = client(await login('alice@demo.com'));
+  const bob = client(await login('bob@demo.com'));
+  const carol = client(await login('carol@demo.com'));
+  const id = (await alice('POST', '/documents', { title: 'To delete' })).body.document.id;
+  await alice('POST', `/documents/${id}/shares`, { email: 'bob@demo.com', role: 'edit' });
+
+  assert.equal((await bob('DELETE', `/documents/${id}`)).status, 403);
+  assert.equal((await carol('DELETE', `/documents/${id}`)).status, 403);
+  assert.equal((await alice('DELETE', `/documents/${id}`)).status, 200);
+
+  assert.equal((await alice('GET', `/documents/${id}`)).status, 404);
+  assert.equal((await bob('GET', `/documents/${id}`)).status, 404);
+  assert.equal((await alice('DELETE', `/documents/${id}`)).status, 404);
+  assert.ok(!(await alice('GET', '/documents')).body.owned.some((d: Json) => d.id === id));
+  assert.ok(!(await bob('GET', '/documents')).body.shared.some((d: Json) => d.id === id));
+});
+
+test('remove from my list: a shared user drops their own share; the document stays for the owner', async () => {
+  const alice = client(await login('alice@demo.com'));
+  const bob = client(await login('bob@demo.com'));
+  const carol = client(await login('carol@demo.com'));
+  const id = (await alice('POST', '/documents', { title: 'Shared then left' })).body.document.id;
+  await alice('POST', `/documents/${id}/shares`, { email: 'bob@demo.com', role: 'view' });
+
+  assert.equal((await carol('DELETE', `/documents/${id}/shares/me`)).status, 403);
+  assert.equal((await alice('DELETE', `/documents/${id}/shares/me`)).status, 400);
+  assert.equal((await bob('DELETE', `/documents/${id}/shares/me`)).status, 200);
+
+  assert.ok(!(await bob('GET', '/documents')).body.shared.some((d: Json) => d.id === id));
+  assert.equal((await bob('GET', `/documents/${id}`)).status, 403);
+  const own = await alice('GET', `/documents/${id}`);
+  assert.equal(own.status, 200);
+  assert.deepEqual(own.body.document.shares, []);
+});

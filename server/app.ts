@@ -463,6 +463,7 @@ export function createApp({ db, sessionSecret, isProd = false, staticDir = null,
     res.send(body);
   });
 
+  // Owner only. Shares and presence go with the document. The client waits ~5 s (Undo) before calling this.
   api.delete('/documents/:id', requireUser, async (req, res) => {
     const { doc } = await loadDocFor(currentUser(req), req.params.id, 'owner');
     await db.query('DELETE FROM shares WHERE document_id = $1', [doc.id]);
@@ -484,6 +485,16 @@ export function createApp({ db, sessionSecret, isProd = false, staticDir = null,
       [doc.id, target.id, role],
     );
     res.status(201).json({ shares: await sharesOf(doc.id) });
+  });
+
+  // A shared user removes the document from their own list (drops their own share; the document stays).
+  api.delete('/documents/:id/shares/me', requireUser, async (req, res) => {
+    const user = currentUser(req);
+    const { doc, role } = await loadDocFor(user, req.params.id, 'read');
+    if (role === 'owner') throw new HttpError(400, 'You own this document. Delete it instead.');
+    await db.query('DELETE FROM shares WHERE document_id = $1 AND user_id = $2', [doc.id, user.id]);
+    await db.query('DELETE FROM doc_presence WHERE document_id = $1 AND user_id = $2', [doc.id, user.id]);
+    res.json({ ok: true });
   });
 
   api.delete('/documents/:id/shares/:userId', requireUser, async (req, res) => {
