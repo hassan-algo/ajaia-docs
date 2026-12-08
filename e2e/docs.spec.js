@@ -124,3 +124,59 @@ test('search filters the list; find in document highlights matches', async ({ pa
   await expect(mine.getByText('Zebra findings')).toHaveCount(0);
   await expect(mine.getByText(/No matches/)).toBeVisible();
 });
+
+test('download menu exports Markdown; cards preview the text and mark shared docs', async ({ page }) => {
+  await signIn(page, 'Alice Owner');
+  await page.getByRole('button', { name: 'New document', exact: true }).click();
+  await page.getByLabel('Document title').fill('Export me');
+  await page.locator('.prose').click();
+  await page.keyboard.type('Export body text for the preview');
+  await expect(page.getByText('All changes saved')).toBeVisible({ timeout: 10_000 });
+
+  await page.getByRole('button', { name: 'Download', exact: true }).click();
+  const [download] = await Promise.all([
+    page.waitForEvent('download'),
+    page.getByRole('menuitem', { name: /Markdown/ }).click(),
+  ]);
+  expect(download.suggestedFilename()).toMatch(/\.md$/);
+
+  await page.getByLabel('Email to share with').fill('bob@demo.com');
+  await page.getByRole('complementary').getByRole('button', { name: 'Add person' }).click();
+  await expect(page.locator('.share-list').getByText('bob@demo.com')).toBeVisible();
+
+  await page.goto('/');
+  const card = section(page, 'My documents').locator('.doc-card', { hasText: 'Export me' });
+  await expect(card).toContainText('Export body text for the preview');
+  await expect(card).toContainText('Shared');
+});
+
+test.describe('phone (390px)', () => {
+  test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+
+  test('bottom nav, toolbar docked at the bottom, share as a sheet, no sideways scroll', async ({ page }) => {
+    const noOverflow = async () =>
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+    await signIn(page, 'Alice Owner');
+    const nav = page.getByRole('navigation', { name: 'Documents' });
+    await expect(nav).toBeVisible();
+    await noOverflow();
+
+    await nav.getByRole('button', { name: 'New document' }).click();
+    const toolbar = page.getByRole('toolbar', { name: 'Formatting' });
+    const tb = await toolbar.boundingBox();
+    expect(tb.y + tb.height).toBeGreaterThan(780);
+    const bold = await page.getByRole('button', { name: /^Bold/ }).boundingBox();
+    expect(bold.height).toBeGreaterThanOrEqual(44);
+    await noOverflow();
+
+    await page.getByRole('button', { name: /^Share/ }).click();
+    const sheet = page.getByRole('dialog', { name: 'Share' });
+    await expect(sheet).toBeVisible();
+    expect((await sheet.boundingBox()).width).toBeLessThanOrEqual(390);
+    const fontSize = await page.getByLabel('Email to share with').evaluate((el) => parseFloat(getComputedStyle(el).fontSize));
+    expect(fontSize).toBeGreaterThanOrEqual(16);
+    await page.keyboard.press('Escape');
+    await expect(sheet).toHaveCount(0);
+    await noOverflow();
+  });
+});
