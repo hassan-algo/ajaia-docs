@@ -2,7 +2,7 @@
 
 - **Live app:** https://ajaia-docs-eta-six.vercel.app
 - **Source:** https://github.com/hassan-algo/ajaia-docs (the same code is in the Drive folder)
-- **Video:** see VIDEO_URL.txt
+- **Video (two Loom parts):** see VIDEO_URL.txt (Part 1, Part 2)
 
 ## Demo accounts (mock login, pick one on the sign-in screen)
 - alice@demo.com: owns "Welcome to Ajaia Docs"
