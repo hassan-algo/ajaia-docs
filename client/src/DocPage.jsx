@@ -11,25 +11,32 @@ import { useDocSync } from './useDocSync.js';
 const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform);
 const MOD = isMac ? '⌘' : 'Ctrl';
 
-// Keeps bottom-docked bars above the on-screen keyboard. Android Chrome resizes the page itself
-// (interactive-widget=resizes-content in index.html), so this is the iOS / older-browser fallback.
+// Phones: the document page is a fixed box the size of the visible viewport (--vvh, --vvt), so the header stays
+// put and only the editor scrolls when the keyboard opens. Android Chrome resizes the page itself
+// (interactive-widget=resizes-content in index.html); iOS Safari only shrinks the visual viewport, which this follows.
+// --kb is the keyboard height for bars docked at the bottom; html.kb-open drops the home-indicator padding.
 function useKeyboardInset() {
   useEffect(() => {
     const vv = window.visualViewport;
     if (!vv) return undefined;
+    const root = document.documentElement;
     const on = () => {
       const inset = Math.max(0, window.innerHeight - vv.height - vv.offsetTop);
-      document.documentElement.style.setProperty('--kb', `${Math.round(inset)}px`);
+      root.style.setProperty('--kb', `${Math.round(inset)}px`);
+      root.style.setProperty('--vvh', `${Math.round(vv.height)}px`);
+      root.style.setProperty('--vvt', `${Math.round(vv.offsetTop)}px`);
+      root.classList.toggle('kb-open', inset > 80 || window.innerHeight < window.screen.height * 0.6);
     };
     on();
     vv.addEventListener('resize', on);
     vv.addEventListener('scroll', on);
-    window.addEventListener('resize', on); // Android with interactive-widget=resizes-content: inset goes back to 0
+    window.addEventListener('resize', on);
     return () => {
       vv.removeEventListener('resize', on);
       vv.removeEventListener('scroll', on);
       window.removeEventListener('resize', on);
-      document.documentElement.style.setProperty('--kb', '0px');
+      ['--kb', '--vvh', '--vvt'].forEach((k) => root.style.removeProperty(k));
+      root.classList.remove('kb-open');
     };
   }, []);
 }

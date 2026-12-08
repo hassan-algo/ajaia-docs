@@ -601,3 +601,26 @@ button, a, input, select, [role='radio'] { touch-action: manipulation; }
 }
 @keyframes save-pulse { 50% { opacity: .3; } }
 @media (prefers-reduced-motion: reduce) { .meta .save.saving::before { animation: none; } }
+
+/* Phone document page: a fixed box the size of the visible viewport (set by useKeyboardInset), so the header never
+   scrolls away when iOS opens the keyboard; only the editor area scrolls. */
+@media (max-width: 760px) {
+  .docpage { position: fixed; left: 0; right: 0; top: var(--vvt, 0px); height: var(--vvh, 100dvh); display: flex; flex-direction: column;
+    background: var(--surface); }
+  .docpage > .docbar { flex: none; position: static; }
+  .docpage > .doc-layout { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; overflow-y: auto; overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch; background: var(--surface); scroll-padding-bottom: calc(72px + var(--safe-b)); }
+  .docpage > .doc-layout > .editor-col { flex: 1 0 auto; display: flex; flex-direction: column; }
+  .docpage .editor-col > .page { flex: 1 0 auto; min-height: 0; }
+  .docpage .prose { min-height: 0; }
+  .kb-open .toolbar, .kb-open .findbar { padding-bottom: 6px; }
+  .kb-open .docpage > .doc-layout { padding-bottom: 64px; scroll-padding-bottom: 72px; }
+  /* The toolbar scrolls sideways: a fade at the right edge says there is more. */
+  .toolbar::after { content: ''; position: sticky; right: -8px; flex: none; width: 36px; align-self: stretch; margin: -6px -8px -6px 0;
+    background: linear-gradient(to right, transparent, var(--surface) 70%); pointer-events: none; }
+}
+/* Touch screens keep :hover after a tap; don't leave a grey box on the last tapped tool. */
+@media (hover: none) {
+  .tool:hover:not(:disabled) { background: transparent; }
+  .tool.is-active, .tool.is-active:hover:not(:disabled) { background: var(--accent-soft); }
+}

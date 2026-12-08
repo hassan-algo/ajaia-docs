@@ -220,7 +220,8 @@ for (const [label, viewport] of [
     await expect(page.locator('.prose p').last()).toHaveText('Paragraph 80 of a long document.');
     await page.mouse.wheel(0, 4000);
     await page.waitForTimeout(300);
-    expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(1000);
+    // Phones scroll the editor area (the page itself stays put); desktop scrolls the window.
+    expect(await page.evaluate(() => Math.max(window.scrollY, document.querySelector('.doc-layout').scrollTop))).toBeGreaterThan(1000);
     const box = await page.getByRole('toolbar', { name: 'Formatting' }).boundingBox();
     expect(box.y).toBeGreaterThanOrEqual(0);
     expect(box.y + box.height).toBeLessThanOrEqual(viewport.height + 1);
