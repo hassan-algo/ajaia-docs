@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Avatar, Icon, MOBILE, useEscape, useMedia } from './ui.jsx';
+import ThemeSwitch from './ThemeSwitch.jsx';
 
 // The signed-in account behind the avatar: who you are, switch demo account, sign out.
 // A popover on desktop, a bottom sheet on phones. Esc closes, Tab stays inside, focus returns to the avatar.
@@ -87,6 +88,10 @@ export default function ProfileMenu({ user, users, onSwitch, onSignOut }) {
                 </div>
               </>
             )}
+            <p className="sheet-label">Theme</p>
+            <div className="profile-theme">
+              <ThemeSwitch labels />
+            </div>
             <div className="sheet-group profile-out">
               <button type="button" className="menu-item menu-danger" onClick={act(onSignOut)}>
                 <Icon name="logout" />

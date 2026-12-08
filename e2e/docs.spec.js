@@ -259,3 +259,17 @@ test.describe('phone profile sheet', () => {
     await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible();
   });
 });
+
+test('theme toggle on the sign-in screen switches to dark and survives a reload', async ({ page }) => {
+  await page.goto('/');
+  const root = page.locator('html');
+  await page.getByRole('button', { name: 'Dark theme' }).click();
+  await expect(root).toHaveAttribute('data-theme', 'dark');
+  await page.reload();
+  await expect(root).toHaveAttribute('data-theme', 'dark');
+  await expect(page.getByRole('button', { name: 'Dark theme' })).toHaveAttribute('aria-pressed', 'true');
+  await page.getByRole('button', { name: 'Light theme' }).click();
+  await expect(root).toHaveAttribute('data-theme', 'light');
+  await page.getByRole('button', { name: 'System theme' }).click();
+  await expect(root).toHaveAttribute('data-theme-pref', 'system');
+});

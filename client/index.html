@@ -14,6 +14,7 @@
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <meta name="description" content="Ajaia Docs: write, format and share documents." />
     <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+    <script src="/theme-init.js"></script>
     <title>Ajaia Docs</title>
     <!-- Shown inside #root until React replaces it; if the app never loads, a reload message appears after 8s. -->
     <style>
@@ -26,11 +27,9 @@
       .boot-msg a { display: inline-block; margin-top: 12px; padding: 10px 18px; border-radius: 6px; background: #1d55c9; color: #fff; text-decoration: none; }
       @keyframes boot-show { to { opacity: 1; visibility: visible; } }
       @keyframes boot-pulse { 50% { opacity: .45; } }
-      @media (prefers-color-scheme: dark) {
-        .boot { background: #161615; color: #aeaba4; }
-        .boot-msg strong { color: #f2f0ec; }
-        .boot-logo, .boot-msg a { background: #5b8def; }
-      }
+      html[data-theme='dark'] .boot { background: #161615; color: #aeaba4; }
+      html[data-theme='dark'] .boot-msg strong { color: #f2f0ec; }
+      html[data-theme='dark'] .boot-logo, html[data-theme='dark'] .boot-msg a { background: #5b8def; }
       @media (prefers-reduced-motion: reduce) { .boot-logo { animation: none; } }
     </style>
   </head>

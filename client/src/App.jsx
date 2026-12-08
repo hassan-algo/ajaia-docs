@@ -2,6 +2,7 @@ import { useCallback, useDeferredValue, useEffect, useRef, useState } from 'reac
 import { api, IMPORT_ACCEPT, IMPORT_HINT, MAX_IMPORT_BYTES } from './api.js';
 import DocPage from './DocPage.jsx';
 import ProfileMenu from './ProfileMenu.jsx';
+import ThemeSwitch from './ThemeSwitch.jsx';
 import { Avatar, Icon, timeAgo } from './ui.jsx';
 import { ErrorScreen, kindFor, StandaloneError, useOnline } from './errors.jsx';
 
@@ -43,6 +44,9 @@ function Toasts({ toasts, dismiss }) {
 function Login({ users, usersError, onRetryUsers, note, onLogin }) {
   return (
     <main className="login">
+      <div className="login-theme">
+        <ThemeSwitch />
+      </div>
       <div className="login-card">
         <div className="brand brand-lg">
           <span className="logo" aria-hidden="true" /> Ajaia Docs
@@ -181,7 +185,7 @@ function ImportPreview({ preview, onCancel, onConfirm, busy }) {
     if (!preview && dlg?.open) dlg.close();
   }, [preview]);
   const srcDoc = preview
-    ? `<!doctype html><meta charset="utf-8"><style>body{font:15px/1.6 -apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#37352f;margin:20px;word-wrap:break-word}h1{font-size:24px}h2{font-size:20px}h3{font-size:17px}h1,h2,h3{color:#1a1a1a;line-height:1.3}code,pre{background:#f1efec;border-radius:4px}pre{padding:10px;overflow:auto}img{max-width:100%}:root{color-scheme:light dark}@media (prefers-color-scheme:dark){body{background:#1f1f1d;color:#dad8d3}h1,h2,h3{color:#f2f1ee}code,pre{background:#2d2d2a}}</style>${preview.html}`
+    ? `<!doctype html><meta charset="utf-8"><style>body{font:15px/1.6 -apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#37352f;margin:20px;word-wrap:break-word}h1{font-size:24px}h2{font-size:20px}h3{font-size:17px}h1,h2,h3{color:#1a1a1a;line-height:1.3}code,pre{background:#f1efec;border-radius:4px}pre{padding:10px;overflow:auto}img{max-width:100%}${document.documentElement.dataset.theme === 'dark' ? ':root{color-scheme:dark}body{background:#1f1f1d;color:#dad8d3}h1,h2,h3{color:#f2f1ee}code,pre{background:#2d2d2a}' : ''}</style>${preview.html}`
     : '';
   return (
     <dialog ref={ref} className="modal" aria-labelledby="import-h" onCancel={(e) => (e.preventDefault(), onCancel())}>
