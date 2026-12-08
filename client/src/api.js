@@ -1,8 +1,9 @@
 export class ApiError extends Error {
-  constructor(status, message, requestId) {
+  constructor(status, message, requestId, data) {
     super(message);
     this.status = status;
     this.requestId = requestId;
+    this.data = data; // full error body, e.g. { latest } on a 409 conflict
   }
 }
 
@@ -31,7 +32,7 @@ async function request(method, path, body) {
     const requestId = data?.requestId || res.headers.get('x-request-id') || undefined;
     if (res.status === 401 && !QUIET_401.includes(path)) window.dispatchEvent(new Event('session-expired'));
     const fallback = res.status === 429 ? 'Too many requests. Wait a moment, then try again.' : `Request failed (${res.status})`;
-    throw new ApiError(res.status, data?.error || fallback, requestId);
+    throw new ApiError(res.status, data?.error || fallback, requestId, data);
   }
   return data;
 }
@@ -42,9 +43,11 @@ export const api = {
   login: (email) => request('POST', '/login', { email }),
   logout: () => request('POST', '/logout'),
   listDocs: (q) => request('GET', q ? `/documents?q=${encodeURIComponent(q)}` : '/documents'),
-  createDoc: (title) => request('POST', '/documents', title ? { title } : {}),
+  createDoc: (title, content) => request('POST', '/documents', { ...(title ? { title } : {}), ...(content ? { content } : {}) }),
   getDoc: (id) => request('GET', `/documents/${id}`),
   updateDoc: (id, patch) => request('PATCH', `/documents/${id}`, patch),
+  heartbeat: (id) => request('POST', `/documents/${id}/presence`),
+  leave: (id) => request('DELETE', `/documents/${id}/presence`),
   deleteDoc: (id) => request('DELETE', `/documents/${id}`),
   share: (id, email, role) => request('POST', `/documents/${id}/shares`, { email, role }),
   unshare: (id, userId) => request('DELETE', `/documents/${id}/shares/${userId}`),

@@ -5,6 +5,8 @@ import { api, TITLE_MAX } from './api.js';
 import { Find, setFind } from './find.js';
 import { Avatar, Icon, MOBILE, useEscape, useMedia } from './ui.jsx';
 import { ErrorBoundary, ErrorScreen, kindFor, RETRYABLE } from './errors.jsx';
+import { EditingNow, RemoteUpdateNote, ConflictBanner } from './Presence.jsx';
+import { useDocSync } from './useDocSync.js';
 
 const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform);
 const MOD = isMac ? '⌘' : 'Ctrl';
@@ -136,7 +138,16 @@ function FindBar({ editor, onClose }) {
   );
 }
 
-function Editor({ initialContent, editable, onChange, findOpen, setFindOpen, mobile }) {
+// Replace the editor's content with another version, keeping the caret near where it was.
+function replaceContent(editor, html) {
+  if (!editor || editor.isDestroyed) return;
+  const { from, to } = editor.state.selection;
+  editor.commands.setContent(html || '<p></p>', { emitUpdate: false });
+  const max = Math.max(1, editor.state.doc.content.size - 1);
+  editor.commands.setTextSelection({ from: Math.min(from, max), to: Math.min(to, max) });
+}
+
+function Editor({ initialContent, editable, onChange, findOpen, setFindOpen, mobile, editorRef }) {
   const editor = useEditor({
     extensions: [StarterKit.configure({ link: { openOnClick: false } }), Find],
     content: initialContent || '<p></p>',
@@ -150,6 +161,9 @@ function Editor({ initialContent, editable, onChange, findOpen, setFindOpen, mob
     },
     onUpdate: ({ editor: e }) => onChange(e.getHTML()),
   });
+  useEffect(() => {
+    editorRef.current = editor;
+  }, [editor, editorRef]);
   useEffect(() => {
     const onKey = (e) => {
       if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === 'f') {
@@ -472,6 +486,12 @@ export default function DocPage({ id, user, users, toast }) {
   const timer = useRef(null);
   const inFlight = useRef(false);
   const [loadKey, setLoadKey] = useState(0);
+  const editorRef = useRef(null);
+  const versionRef = useRef(0); // the saved version this tab's content is based on
+  const [conflict, setConflict] = useState(null); // latest saved version from a 409
+  const conflictRef = useRef(null);
+  const [remoteNote, setRemoteNote] = useState(null); // { name, at } after loading someone else's save
+  const [resolving, setResolving] = useState(false);
   useKeyboardInset();
 
   useEffect(() => {
@@ -480,6 +500,7 @@ export default function DocPage({ id, user, users, toast }) {
       (r) => {
         if (!live) return;
         setDoc(r.document);
+        versionRef.current = r.document.version;
         setTitle(r.document.title);
         setSavedAt(r.document.updatedAt);
         setError(null);
@@ -499,16 +520,24 @@ export default function DocPage({ id, user, users, toast }) {
         return;
       }
       const patch = pending.current;
-      if (!Object.keys(patch).length) return;
+      if (!Object.keys(patch).length || conflictRef.current) return;
       pending.current = {};
       inFlight.current = true;
       setStatus('saving');
       try {
-        const r = await api.updateDoc(id, patch);
+        const r = await api.updateDoc(id, { ...patch, baseVersion: versionRef.current });
+        versionRef.current = r.version;
         setSavedAt(r.updatedAt);
         setStatus(Object.keys(pending.current).length ? 'dirty' : 'saved');
       } catch (e) {
         pending.current = { ...patch, ...pending.current };
+        if (e.status === 409 && e.data?.latest) {
+          // Someone saved first. Keep my edits in pending and let me choose; never overwrite silently.
+          conflictRef.current = e.data.latest;
+          setConflict(e.data.latest);
+          setStatus('dirty');
+          return;
+        }
         setStatus('error');
         if (e.status !== 401) toast(`Changes not saved. ${e.message}`, 'error');
       } finally {
@@ -523,7 +552,7 @@ export default function DocPage({ id, user, users, toast }) {
       pending.current = { ...pending.current, ...patch };
       setStatus('dirty');
       clearTimeout(timer.current);
-      timer.current = setTimeout(flush, 700);
+      if (!conflictRef.current) timer.current = setTimeout(flush, 700);
     },
     [flush],
   );
@@ -561,6 +590,57 @@ export default function DocPage({ id, user, users, toast }) {
   }, [title]);
 
   const closeShare = useCallback(() => setShowShare(false), []);
+
+  // Someone else saved and this tab has nothing unsaved: show their version in place.
+  const onRemoteChange = useCallback((latest) => {
+    versionRef.current = latest.version;
+    replaceContent(editorRef.current, latest.content);
+    setTitle(latest.title);
+    setSavedAt(latest.updatedAt);
+    setDoc((d) => (d ? { ...d, title: latest.title, content: latest.content, version: latest.version } : d));
+    if (latest.updatedBy) setRemoteNote({ name: latest.updatedBy.name, at: latest.updatedAt });
+  }, []);
+  const isBusy = useCallback(
+    () => inFlight.current || conflictRef.current !== null || Object.keys(pending.current).length > 0,
+    [],
+  );
+  const { editors } = useDocSync({ id, enabled: !!doc, versionRef, isBusy, onRemoteChange });
+
+  const clearConflict = () => {
+    conflictRef.current = null;
+    setConflict(null);
+  };
+  // Keep mine: save my version on top of theirs (a new save based on their version).
+  function keepMine() {
+    versionRef.current = conflict.version;
+    pending.current = { ...pending.current, content: editorRef.current?.getHTML() ?? pending.current.content };
+    clearConflict();
+    flush();
+  }
+  // Use theirs: drop my unsaved edits and load their version.
+  function takeTheirs() {
+    pending.current = {};
+    clearConflict();
+    onRemoteChange(conflict);
+    setRemoteNote(null);
+    setStatus('saved');
+  }
+  // Copy mine to a new doc: keep my text as a new document I own, and take theirs here.
+  async function copyMine() {
+    setResolving(true);
+    try {
+      const mine = editorRef.current?.getHTML() ?? '';
+      const copyTitle = `${(title.trim() || 'Untitled').slice(0, 100)} (my copy)`;
+      const r = await api.createDoc(copyTitle, mine);
+      takeTheirs();
+      toast(`Saved your version as “${copyTitle}”`);
+      window.location.hash = `/doc/${r.document.id}`;
+    } catch (e) {
+      toast(`Couldn't copy. ${e.message}`, 'error');
+    } finally {
+      setResolving(false);
+    }
+  }
 
   if (error) {
     const kind = kindFor(error);
@@ -633,6 +713,7 @@ export default function DocPage({ id, user, users, toast }) {
             ) : (
               <span className="save">View only</span>
             )}
+            <EditingNow editors={editors} />
             {!isOwner && (
               <span className="shared-note">
                 <Icon name="users" size={14} /> Shared with you by {doc.owner.email} ({doc.role === 'edit' ? 'can edit' : 'view only'})
@@ -680,6 +761,18 @@ export default function DocPage({ id, user, users, toast }) {
       </div>
       <div className={`doc-layout ${isOwner && showShare && !mobile ? 'with-share' : ''}`}>
         <div className="editor-col">
+          {conflict && (
+            <ConflictBanner
+              name={conflict.updatedBy?.name}
+              onKeepMine={keepMine}
+              onUseTheirs={takeTheirs}
+              onCopyMine={copyMine}
+              busy={resolving}
+            />
+          )}
+          {!conflict && remoteNote && (
+            <RemoteUpdateNote name={remoteNote.name} at={remoteNote.at} onDismiss={() => setRemoteNote(null)} />
+          )}
           <ErrorBoundary compact>
           <Editor
             initialContent={doc.content}
@@ -688,6 +781,7 @@ export default function DocPage({ id, user, users, toast }) {
             findOpen={findOpen}
             setFindOpen={setFindOpen}
             mobile={mobile}
+            editorRef={editorRef}
           />
           </ErrorBoundary>
         </div>
