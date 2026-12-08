@@ -255,6 +255,13 @@ export default function DocPage({ id, user, users, toast }) {
     };
   }, [flush]);
 
+  useEffect(() => {
+    document.title = title ? `${title} - Ajaia Docs` : 'Ajaia Docs';
+    return () => {
+      document.title = 'Ajaia Docs';
+    };
+  }, [title]);
+
   if (error) {
     const msg =
       error.status === 403
