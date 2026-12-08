@@ -167,3 +167,40 @@ test('import: .md and .txt become new editable documents; bad type and size are 
   const big = await upload(cookie, 'big.txt', 'a'.repeat(1024 * 1024 + 10));
   assert.equal(big.status, 413);
 });
+
+test('export: readers can download md/html/docx with a safe filename; outsiders get 403', async () => {
+  const aliceCookie = await login('alice@demo.com');
+  const alice = client(aliceCookie);
+  const carolCookie = await login('carol@demo.com');
+  const { body } = await alice('POST', '/documents', {
+    title: 'Q1 "Plan" / v2',
+    content: '<h1>Plan</h1><p>Some <strong>bold</strong> and <u>under</u></p><ul><li><p>one</p></li></ul><ol><li><p>first</p></li></ol>',
+  });
+  const id = body.document.id;
+
+  const md = await fetch(`${base}/documents/${id}/export?format=md`, { headers: { cookie: aliceCookie } });
+  assert.equal(md.status, 200);
+  assert.match(md.headers.get('content-disposition'), /attachment; filename="Q1-Plan-v2\.md"/);
+  const mdText = await md.text();
+  assert.match(mdText, /^# Plan/m);
+  assert.match(mdText, /\*\*bold\*\*/);
+  assert.match(mdText, /^-\s+one/m);
+  assert.match(mdText, /^1\.\s+first/m);
+
+  const html = await fetch(`${base}/documents/${id}/export?format=html`, { headers: { cookie: aliceCookie } });
+  assert.match(await html.text(), /<title>Q1 &quot;Plan&quot; \/ v2<\/title>[\s\S]*<h1>Plan<\/h1>/);
+
+  const docx = await fetch(`${base}/documents/${id}/export?format=docx`, { headers: { cookie: aliceCookie } });
+  assert.equal(docx.status, 200);
+  const buf = Buffer.from(await docx.arrayBuffer());
+  assert.equal(buf.subarray(0, 2).toString(), 'PK', 'docx is a zip');
+
+  assert.equal((await fetch(`${base}/documents/${id}/export?format=pdf`, { headers: { cookie: aliceCookie } })).status, 400);
+  assert.equal((await fetch(`${base}/documents/${id}/export?format=md`, { headers: { cookie: carolCookie } })).status, 403);
+
+  // list includes snippet + sharedWith
+  await alice('POST', `/documents/${id}/shares`, { email: 'bob@demo.com', role: 'view' });
+  const list = (await alice('GET', '/documents')).body.owned.find((d) => d.id === id);
+  assert.match(list.snippet, /^Plan Some bold and under one first$/);
+  assert.deepEqual(list.sharedWith, [{ name: 'Bob Collaborator', email: 'bob@demo.com', role: 'view' }]);
+});

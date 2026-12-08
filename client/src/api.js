@@ -35,6 +35,7 @@ export const api = {
   deleteDoc: (id) => request('DELETE', `/documents/${id}`),
   share: (id, email, role) => request('POST', `/documents/${id}/shares`, { email, role }),
   unshare: (id, userId) => request('DELETE', `/documents/${id}/shares/${userId}`),
+  exportUrl: (id, format) => `/api/documents/${id}/export?format=${encodeURIComponent(format)}`,
   importFile: (file) => {
     const form = new FormData();
     form.append('file', file);

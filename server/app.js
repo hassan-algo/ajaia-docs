@@ -7,6 +7,7 @@ import { rateLimit } from 'express-rate-limit';
 import multer from 'multer';
 import { z } from 'zod';
 import { sanitizeDocHtml, importFileToHtml, IMPORT_TYPES, MAX_IMPORT_BYTES } from './content.js';
+import { EXPORT_FORMATS, exportFilename, toMarkdown, toHtml, toDocx } from './export.js';
 
 export const LIMITS = { titleMax: 120, contentMaxBytes: 1_000_000 };
 const COOKIE = 'ajaia_session';
@@ -65,6 +66,21 @@ function unsign(signed, secret) {
   if (expected.length !== given.length || !crypto.timingSafeEqual(expected, given)) return null;
   return value;
 }
+function snippetOf(html) {
+  const text = String(html || '')
+    .replace(/<(br|\/p|\/h[1-6]|\/li)>/gi, ' ')
+    .replace(/<[^>]*>/g, '')
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&amp;/g, '&')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return text.length > 160 ? `${text.slice(0, 157)}...` : text;
+}
+
 function readCookie(req, name) {
   const header = req.headers.cookie || '';
   for (const part of header.split(';')) {
@@ -189,21 +205,47 @@ export function createApp({ db, sessionSecret, isProd = false, staticDir = null,
   api.get('/documents', requireUser, async (req, res) => {
     const owned = (
       await db.query(
-        `SELECT id, title, updated_at FROM documents WHERE owner_id = $1 ORDER BY updated_at DESC`,
+        `SELECT id, title, content, updated_at FROM documents WHERE owner_id = $1 ORDER BY updated_at DESC`,
         [req.user.id],
       )
     ).rows;
     const shared = (
       await db.query(
-        `SELECT d.id, d.title, d.updated_at, s.role, u.email AS owner_email
+        `SELECT d.id, d.title, d.content, d.updated_at, s.role, u.email AS owner_email, u.name AS owner_name
          FROM shares s JOIN documents d ON d.id = s.document_id JOIN users u ON u.id = d.owner_id
          WHERE s.user_id = $1 ORDER BY d.updated_at DESC`,
         [req.user.id],
       )
     ).rows;
+    const shareRows = owned.length
+      ? (
+          await db.query(
+            `SELECT s.document_id, u.name, u.email, s.role FROM shares s JOIN users u ON u.id = s.user_id
+             JOIN documents d ON d.id = s.document_id WHERE d.owner_id = $1 ORDER BY u.email`,
+            [req.user.id],
+          )
+        ).rows
+      : [];
+    const sharedWith = (docId) =>
+      shareRows.filter((s) => s.document_id === docId).map(({ name, email, role }) => ({ name, email, role }));
     res.json({
-      owned: owned.map((d) => ({ id: d.id, title: d.title, updatedAt: d.updated_at })),
-      shared: shared.map((d) => ({ id: d.id, title: d.title, updatedAt: d.updated_at, role: d.role, owner: d.owner_email })),
+      owned: owned.map((d) => ({
+        id: d.id,
+        title: d.title,
+        updatedAt: d.updated_at,
+        snippet: snippetOf(d.content),
+        ownerName: req.user.name,
+        sharedWith: sharedWith(d.id),
+      })),
+      shared: shared.map((d) => ({
+        id: d.id,
+        title: d.title,
+        updatedAt: d.updated_at,
+        role: d.role,
+        owner: d.owner_email,
+        ownerName: d.owner_name,
+        snippet: snippetOf(d.content),
+      })),
     });
   });
 
@@ -240,6 +282,19 @@ export function createApp({ db, sessionSecret, isProd = false, staticDir = null,
       ])
     ).rows[0];
     res.json({ ok: true, updatedAt: row.updated_at, title });
+  });
+
+  // Download: same read check as opening the document.
+  api.get('/documents/:id/export', requireUser, async (req, res) => {
+    const { doc } = await loadDocFor(req.user, req.params.id, 'read');
+    const format = parse(z.enum(['md', 'html', 'docx'], { error: 'Format must be md, html or docx' }), req.query.format ?? 'md');
+    const { ext, type } = EXPORT_FORMATS[format];
+    const body =
+      format === 'md' ? toMarkdown(doc.title, doc.content) : format === 'html' ? toHtml(doc.title, doc.content) : await toDocx(doc.title, doc.content);
+    res.setHeader('Content-Type', type);
+    res.setHeader('Content-Disposition', `attachment; filename="${exportFilename(doc.title, ext)}"`);
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.send(body);
   });
 
   api.delete('/documents/:id', requireUser, async (req, res) => {
