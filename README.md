@@ -24,6 +24,8 @@ Pick an account on the sign-in screen, or switch accounts any time from the menu
 - **Rich text (TipTap):** bold, italic, underline, H1-H3, bulleted and numbered lists, undo and redo. The usual shortcuts work (`Cmd/Ctrl+B/I/U`, `Cmd/Ctrl+Alt+1/2/3`, `Cmd/Ctrl+Shift+7/8`).
 - **File import:** **.txt, .md and .docx, up to 1 MB**. Each file becomes a *new* editable document named after the file. Markdown keeps headings, emphasis and lists; .docx is converted with mammoth; for .txt, blank lines separate paragraphs. Any other type is refused with a clear message. Sample files are in [`samples/`](samples).
 - **Sharing:** every document has one owner. The owner can share it by email with **Can edit** or **View only** access, and can remove access later. The home page separates **My documents** from **Shared with me**. View-only users get a read-only editor, and the server also refuses their writes.
+- **Export:** download any document you can read as **Markdown, HTML or Word (.docx)** (`GET /api/documents/:id/export?format=md|html|docx`, same access check; the filename comes from the title).
+- **Search:** `GET /api/documents?q=` does a case-insensitive literal match on title and text, only within documents you can access.
 - **Persistence:** documents (stored as sanitised HTML) and shares are kept in Postgres, so they survive refreshes, restarts and redeploys.
 
 ## Run locally
@@ -55,7 +57,7 @@ npm test            # API tests: node:test against an in-memory Postgres (pg-mem
 npm run test:e2e    # Playwright (Chromium): needs `npx playwright install chromium` once, and `npm run build`
 ```
 
-- **API tests (6):** 401 without a session; forged cookie rejected; **non-shared user gets 403, shared user can read**; view-only users cannot edit; revoking access works; only the owner can share; sharing to an unknown user gives a clear 404; title length and empty-update validation; XSS payloads are stripped from stored HTML; .md/.txt/.docx import; unsupported types (415), oversize files (413) and corrupt .docx (422).
+- **API tests (8):** 401 without a session; forged cookie rejected; **non-shared user gets 403, shared user can read**; view-only users cannot edit; revoking access works; only the owner can share; sharing to an unknown user gives a clear 404; title length and empty-update validation; XSS payloads are stripped from stored HTML; .md/.txt/.docx import; unsupported types (415), oversize files (413) and corrupt .docx (422); export to md/html/docx (403 for outsiders); search scoped to accessible documents.
 - **E2E tests (3, Playwright):** create, format, rename, autosave, then reload and check that everything persisted; import a .md file, and an unsupported type is refused; share with Bob, check it shows under "Shared with me", and check that Carol sees "Access denied".
 - CI (GitHub Actions) runs both suites on every push, with the e2e suite against a **real Postgres 16** service.
 
@@ -82,6 +84,6 @@ Deployed on **Vercel** (Hobby, free): the Vite build is served from Vercel's CDN
 - **No real-time co-editing.** The last save wins, at document level. Next: Yjs + TipTap Collaboration over WebSockets, with presence cursors.
 - **JavaScript, not TypeScript.** Chosen for the time box, with behaviour pinned by tests. Next: TypeScript (strict) plus ESLint.
 - **Rate limiting is in-memory per instance.** Next: a shared store (Redis/Upstash).
-- Also next: version history, Markdown/PDF export, comments, and a search box on the documents list.
+- Also next: version history, PDF export, and comments.
 
 More detail is in [ARCHITECTURE.md](ARCHITECTURE.md), [AI_WORKFLOW.md](AI_WORKFLOW.md) and [SUBMISSION.md](SUBMISSION.md).

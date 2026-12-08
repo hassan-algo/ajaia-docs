@@ -20,11 +20,13 @@
 4. **Production crash found by checking, not assumed fixed.** The first Vercel deploy failed with `ERR_REQUIRE_ESM`: sanitize-html (CommonJS) requires htmlparser2 12, which is ESM-only, and Vercel's runtime blocks `require(esm)`. The first fix attempt (pinning Node 22) **did not work**, as the logs showed. The real fix was an npm `overrides` pin to htmlparser2 9 (CommonJS). It was verified locally with `--no-experimental-require-module`, then on the live URL.
 5. **UI ambiguity caught by Playwright:** the doc header and the share panel both had a "Share" button. Playwright's strict mode flagged it, and users would have been confused too, so the panel's button became "Add person".
 6. **Design digest: partly adopted.** I took the warm neutral palette, a single deep-blue accent, hairline borders, focus rings, reduced-motion support and status text paired with an icon. I skipped an icon library (text labels are clearer here and add no dependency) and collaborator cursors (no real-time editing in scope).
-7. **Function region.** Vercel first ran the function in Mumbai, while the database is in Washington. I pinned functions to `iad1` next to the DB to avoid cross-world round trips on every query.
+7. **Search on pg-mem.** The first version used `ILIKE` with escaped wildcards, which the in-memory test database did not honour. Rather than accept a test that only passes on real Postgres, I switched to a literal `strpos(lower(..))` match, so `%` and `_` are plain text, and registered `strpos` in the test DB.
+8. **Exported Word files checked by round-trip.** Each .docx export is converted back to HTML with mammoth, and the headings, bold and lists come back intact.
+9. **Function region.** Vercel first ran the function in Mumbai, while the database is in Washington. I pinned functions to `iad1` next to the DB to avoid cross-world round trips on every query.
 
 ## How correctness was verified
 
-- `npm test`: 6 API tests (node:test with pg-mem). They cover auth (401, forged cookie), the **403 vs shared-user 200** path, view-only and revoke, validation, XSS sanitising, and .md/.txt/.docx import with 413/415/422 errors.
+- `npm test`: 8 API tests (node:test with pg-mem). They cover auth (401, forged cookie), the **403 vs shared-user 200** path, view-only and revoke, validation, XSS sanitising, and .md/.txt/.docx import with 413/415/422 errors.
 - `npm run test:e2e`: 3 Playwright tests run locally **and against the live URL** (create/format/rename/reload persistence, .md import, share to Bob plus Carol denied). Test documents were deleted afterwards.
 - CI on GitHub Actions runs both suites, with e2e against a real Postgres 16.
 - Live checks: `/healthz`, CSP and HSTS headers present, and the seeded welcome document survived several redeploys (it was created on the first deploy).

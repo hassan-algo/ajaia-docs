@@ -21,22 +21,23 @@
 - Rich text: bold, italic, underline, H1-H3, bulleted and numbered lists, undo/redo
 - Import **.txt, .md, .docx (up to 1 MB)** into a new editable document; other types are refused clearly
 - Sharing: owner grants **Can edit** or **View only** access by email and can revoke it; "My documents" and "Shared with me" are separate; the server enforces access on every route
+- Download as **Markdown, HTML or Word (.docx)**, with the same access check; search by title or text
 - Persistence: hosted Postgres (Neon); survives refresh and redeploys
 - Validation and security: zod on every route, server-side HTML sanitising (XSS), signed httpOnly cookie, CSP/HSTS, rate limiting, 401/403/404/413/415/422 handling, no stack traces to clients
 
 ### Incomplete
-- Mock login only; no real-time co-editing (the last save wins); no version history or export
+- Mock login only; no real-time co-editing (the last save wins); no version history
 
 ### Next 2-4 hours
 1. Real-time collaboration (Yjs + TipTap Collaboration) with presence
-2. Version history and Markdown export
+2. Version history and PDF export
 3. Real auth (magic link or OAuth); TypeScript strict + ESLint
 
 ### Architecture (short)
 React 19 + TipTap 3 (Vite) → Express 5 API → Postgres. One codebase: Vercel serverless function in production, plain Node server locally. Documents are stored as sanitised HTML (imports produce HTML naturally). A single `loadDocFor(user, id, need)` gate decides owner, edit, view or none. Schema setup is idempotent on boot. Render was dropped because it needed a card even for free Postgres; Vercel Hobby + Neon are both free with no card.
 
 ### Tests
-- `npm test`: 6 API tests (node:test on in-memory Postgres). They cover **non-shared user gets 403, shared user can read**, view-only can't edit, revoke, validation, XSS stripping, and .md/.txt/.docx import with error cases.
+- `npm test`: 8 API tests (node:test on in-memory Postgres). They cover **non-shared user gets 403, shared user can read**, view-only can't edit, revoke, validation, XSS stripping, .md/.txt/.docx import with error cases, export, and access-scoped search.
 - `npm run test:e2e`: 3 Playwright tests (create/format/rename/reload persistence, .md import, share to Bob plus Carol denied), run locally, **against the live URL**, and in CI.
 
 ### AI workflow (short)

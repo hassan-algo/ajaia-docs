@@ -11,7 +11,7 @@
 
 ## Included
 - Source code (React + TipTap frontend, Express API, Postgres): `client/`, `server/`, `api/`
-- Tests: `test/api.test.js` (6 API tests), `e2e/docs.spec.js` (3 Playwright tests), CI in `.github/workflows/ci.yml`
+- Tests: `test/api.test.js` (8 API tests), `e2e/docs.spec.js` (3 Playwright tests), CI in `.github/workflows/ci.yml`
 - README.md (setup, features, security, trade-offs), ARCHITECTURE.md, AI_WORKFLOW.md, this file, VIDEO_URL.txt
 - Screenshots: `docs/screenshots/` (desktop and phone)
 - Sample import files: `samples/` (.md, .txt, .docx)
@@ -21,17 +21,18 @@
 - Bold, italic, underline, H1-H3, bulleted and numbered lists, undo/redo, keyboard shortcuts
 - Import .txt / .md / .docx (up to 1 MB) into a new editable document; other types are refused clearly
 - Owner shares by email with edit or view-only access, and can revoke; "My documents" and "Shared with me" are separate; non-shared users get 403
+- Download a document as Markdown, HTML or Word (.docx); search documents by title or text
 - Persistence in hosted Postgres (Neon); survives refresh and redeploy
 - Validation and errors: title 1-120 chars, file type/size, unknown user, 401/403/404, sanitised HTML, rate limits
 
 ## Incomplete / known limits
 - Mock login (seeded accounts), not real authentication
 - No real-time co-editing: the last save wins
-- No version history or export
+- No version history
 - In-memory rate limiting (per serverless instance)
 
 ## Next 2-4 hours
 1. Real-time collaboration: Yjs + TipTap Collaboration over a WebSocket provider, with presence
-2. Version history (snapshot on save, restore) and Markdown export
+2. Version history (snapshot on save, restore) and PDF export
 3. Real auth (magic link or OAuth) on the same session layer
 4. TypeScript strict + ESLint, plus a shared rate-limit store
