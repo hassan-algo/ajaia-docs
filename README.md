@@ -4,7 +4,7 @@
 
 A lightweight, Google-Docs-style document editor with file import and sharing.
 
-**Live:** LIVE_URL  ·  **Repo:** https://github.com/hassan-algo/ajaia-docs
+**Live:** https://ajaia-docs-eta-six.vercel.app  ·  **Repo:** https://github.com/hassan-algo/ajaia-docs
 
 ![Editor with share panel](docs/screenshots/2-editor-sharing.png)
 
