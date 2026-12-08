@@ -23,7 +23,7 @@ Pick an account on the sign-in screen, or switch accounts any time from the menu
 - **Documents:** create, rename (click the title), edit in the browser, and delete. The owner deletes from the card's menu or the editor's menu: a dialog asks to confirm, then an **Undo** toast stays for about 5 seconds before the delete is sent. Someone the document is shared with gets **Remove from my list** instead, which drops only their own access. Autosave runs about 0.7 s after you stop typing, with a visible *Saving… / All changes saved / Not saved, Retry* status. `Cmd/Ctrl+S` saves immediately. If you try to leave with unsaved changes, the browser warns you.
 - **Rich text (TipTap):** bold, italic, underline, H1-H3, bulleted and numbered lists, undo and redo. The usual shortcuts work (`Cmd/Ctrl+B/I/U`, `Cmd/Ctrl+Alt+1/2/3`, `Cmd/Ctrl+Shift+7/8`).
 - **File import:** **.txt, .md and .docx, up to 1 MB**. Each file becomes a *new* editable document named after the file. Markdown keeps headings, emphasis and lists; .docx is converted with mammoth; for .txt, blank lines separate paragraphs. Any other type is refused with a clear message. Sample files are in [`samples/`](samples).
-- **Sharing:** every document has one owner. The owner can share it by email with **Can edit** or **View only** access, and can remove access later. The home page separates **My documents** from **Shared with me**. View-only users get a read-only editor, and the server also refuses their writes.
+- **Sharing:** every document has one owner. The owner can share it by email with **Can edit** or **View only** access, and can remove access later. The home page shows one list: your documents and the ones shared with you, newest edit first, each shared one with a **Shared by** badge and its role. **All / Owned by me / Shared with me** narrows the list, and search covers both. View-only users get a read-only editor, and the server also refuses their writes.
 - **Export:** download any document you can read as **Markdown, HTML or Word (.docx)** (`GET /api/documents/:id/export?format=md|html|docx`, same access check; the filename comes from the title).
 - **Search:** `GET /api/documents?q=` does a case-insensitive literal match on title and text, only within documents you can access.
 - **Persistence:** documents (stored as sanitised HTML) and shares are kept in Postgres, so they survive refreshes, restarts and redeploys.
@@ -50,6 +50,7 @@ For development, `DATABASE_URL=memory npm run dev` runs the TypeScript server wi
 | `DATABASE_URL` | yes | Postgres connection string (`?sslmode=require` for hosted DBs), or `memory` |
 | `SESSION_SECRET` | yes, except with `DATABASE_URL=memory` | HMAC key for the session cookie, at least 32 characters |
 | `PORT` | no | Defaults to 3000 |
+| `LOGIN_LIMIT_PER_MIN` | no | Sign-in rate limit per minute, default 30. Only the e2e config raises it; production keeps 30 |
 
 ## Code quality
 
@@ -71,11 +72,11 @@ npm run test:e2e    # Playwright (Chromium): needs `npx playwright install chrom
 ```
 
 - **API tests (14):** 401 without a session; forged cookie rejected; **non-shared user gets 403, shared user can read**; view-only users cannot edit; revoking access works; only the owner can share; sharing to an unknown user gives a clear 404; title length and empty-update validation; XSS payloads are stripped from stored HTML; .md/.txt/.docx import; unsupported types (415), oversize files (413) and corrupt .docx (422); export to md/html/docx (403 for outsiders); search scoped to accessible documents; a save based on a stale version gets 409 with the latest version and overwrites nothing; presence is visible to editors and 403 for outsiders; errors are JSON with a request id; rate limiting answers a JSON 429; only the owner can delete (others get 403, the document is 404 afterwards for everyone), and a shared user can remove it from their own list while it stays with the owner.
-- **E2E tests (22, Playwright, `npx playwright test --list` for all):**
+- **E2E tests (29, Playwright, `npx playwright test --list` for all):**
   - *Core:* create, format, rename, autosave, then reload and check that everything persisted; import a .md file (unsupported types are refused); search and find in document; download as Markdown; delete with confirm and Undo.
-  - *Sharing and collaboration:* share with Bob, it shows under "Shared with me", Carol sees "Access denied"; two browser contexts (Alice and Bob) on one document: each sees the other is editing, Bob's edit appears on Alice's screen, and overlapping edits raise the conflict banner without losing either version.
-  - *Errors:* page not found, document not found, no access, server error with Try again, offline, expired session, rate limited (429), and the app script failing to load.
-  - *Phone and UI:* bottom navigation, docked toolbar and share sheet with no sideways scroll; the toolbar stays on screen while scrolling a long document; profile menu (desktop and phone sheet); theme switch that survives a reload.
+  - *Sharing and collaboration:* share with Bob, it shows under "Shared with me" and in his default list with the Shared by badge, Carol sees "Access denied"; two browser contexts (Alice and Bob) on one document: each sees the other is editing, Bob's edit appears on Alice's screen, and overlapping edits raise the conflict banner without losing either version.
+  - *Errors:* page not found, document not found, no access, server error with Try again, offline, expired session, rate limited (429), and the app script failing to load; harmless browser noise (ResizeObserver, aborted requests, cross-origin "Script error") shows no error toast.
+  - *Phone and UI:* bottom navigation, docked toolbar and share sheet with no sideways scroll; the toolbar stays on screen while scrolling a long document; profile menu (desktop and phone sheet); theme switch that survives a reload; the document's ⋯ sheet shows Delete uncovered with a one-row header; Bob's default list shows Alice's shared doc at 390 and 412 px.
   - E2E runs against a local server (`npm run test:e2e`) and in CI, never against the live site, so the demo accounts stay clean.
 - CI (GitHub Actions) runs both suites on every push, with the e2e suite against a **real Postgres 16** service.
 
@@ -88,6 +89,7 @@ npm run test:e2e    # Playwright (Chromium): needs `npx playwright install chrom
 - **SQL:** parameterised queries only.
 - **Uploads:** extension allowlist, 1 MB limit, in-memory only (never written to disk); bad files get 413/415/422.
 - **Rate limiting:** 300 API requests/min per IP, and 30 logins/min.
+- **Client errors:** an unexpected error shows one error toast (at most once per 30 seconds) and is logged with `console.error`; harmless browser noise is ignored. Success actions show no toast; the only other toast is the delete **Undo**.
 - **Errors:** JSON `{error, requestId}` only, with the same id in an `x-request-id` header and in the server log. Stack traces are never sent to clients (500 returns "Something went wrong").
 - **Secrets** come only from environment variables. `.env` is git-ignored.
 

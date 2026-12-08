@@ -11,16 +11,16 @@
 
 ## Included
 - Source code (React + TipTap frontend, Express API, Postgres): `client/`, `server/`, `api/`
-- Tests: `test/api.test.ts` (12 API tests), `e2e/*.spec.js` (Playwright, incl. a two-browser collaboration test), CI in `.github/workflows/ci.yml` (typecheck, lint, format check, tests)
+- Tests: `test/api.test.ts` (14 API tests), `e2e/*.spec.js` (29 Playwright tests, incl. a two-browser collaboration test), CI in `.github/workflows/ci.yml` (typecheck, lint, format check, tests)
 - README.md (setup, features, security, trade-offs), ARCHITECTURE.md, AI_WORKFLOW.md, this file, VIDEO_URL.txt
 - Screenshots: `docs/screenshots/` (desktop and phone)
 - Sample import files: `samples/` (.md, .txt, .docx)
 
 ## What works
-- Create, rename, edit, autosave (with status), reopen and delete documents
+- Create, rename, edit, autosave (with status), reopen and delete documents (owner only, confirm dialog and 5-second Undo; shared users can remove a doc from their own list)
 - Bold, italic, underline, H1-H3, bulleted and numbered lists, undo/redo, keyboard shortcuts
 - Import .txt / .md / .docx (up to 1 MB) into a new editable document; other types are refused clearly
-- Owner shares by email with edit or view-only access, and can revoke; "My documents" and "Shared with me" are separate; non-shared users get 403
+- Owner shares by email with edit or view-only access, and can revoke; one list shows your docs and docs shared with you ("Shared by" badge and role) with an All / Owned by me / Shared with me filter; non-shared users get 403
 - Download a document as Markdown, HTML or Word (.docx); search documents by title or text
 - Persistence in hosted Postgres (Neon); survives refresh and redeploy
 - Validation and errors: title 1-120 chars, file type/size, unknown user, 401/403/404, sanitised HTML, rate limits

@@ -50,6 +50,15 @@ Near-real-time, built to fit serverless (no long-lived connections):
 - **Remove from my list.** A shared user cannot delete someone else's document. `DELETE /api/documents/:id/shares/me` drops only their own share row; the owner and other collaborators keep it.
 - **Undo is a delayed delete.** After the confirm dialog, the client hides the document at once and shows an Undo toast; the request is sent only after about 5 seconds. Undo simply cancels the timer, so nothing has to be restored on the server and the schema needs no `deleted_at` filter on every query. If the page is closed during those seconds, the pending delete is sent with `fetch(..., { keepalive: true })`; if even that fails, the document survives, which is the safe way to fail. The cost: another tab can see the document for those few seconds.
 
+## Documents list
+
+- **One list.** `GET /api/documents` returns `owned` and `shared`; the client merges them, newest edit first, and marks each shared doc with **Shared by** and its role. **All / Owned by me / Shared with me** filters the merged list, and search covers both.
+
+## Phone layout
+
+- One-row header, bottom tabs and a formatting toolbar docked at the bottom.
+- Bottom sheets and dialogs are rendered at the top level of the page (a React portal on `body`) on one z-index scale, so nothing covers them; the docked toolbar hides while a sheet or dialog is open.
+
 ## Code quality
 
 - **TypeScript, strict**, for `server/`, `api/` and the API tests (`tsconfig.json`). Request bodies are typed from the zod schemas (`z.infer<typeof schemas.updateDoc>` and so on), database rows have interfaces, and `req.user` is a typed module augmentation. Relative imports name the `.ts` file and `rewriteRelativeImportExtensions` turns them into `.js` on compile, which is what lets Vercel trace the server code from `api/index.ts`.
