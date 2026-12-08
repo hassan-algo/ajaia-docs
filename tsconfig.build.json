@@ -1,0 +1,8 @@
+{
+  // Emits plain JavaScript for long-running Node hosts (`npm run build:server`, then `npm start`).
+  // Vercel compiles api/index.ts itself and does not use this file.
+  "extends": "./tsconfig.json",
+  "compilerOptions": { "noEmitOnError": true },
+  "include": ["server", "api"],
+  "exclude": ["server/**/*.test.ts"]
+}

@@ -1,12 +1,13 @@
 import crypto from 'node:crypto';
 import path from 'node:path';
 import fs from 'node:fs';
-import express from 'express';
+import express, { type Request, type Response, type NextFunction, type ErrorRequestHandler } from 'express';
 import helmet from 'helmet';
 import { rateLimit } from 'express-rate-limit';
 import multer from 'multer';
 import { z } from 'zod';
 import { sanitizeDocHtml, importFileToHtml, IMPORT_TYPES, MAX_IMPORT_BYTES } from './content.js';
+import type { Db } from './db.js';
 import { EXPORT_FORMATS, exportFilename, toMarkdown, toHtml, toDocx } from './export.js';
 
 export const LIMITS = { titleMax: 120, contentMaxBytes: 1_000_000 };
@@ -14,13 +15,14 @@ const COOKIE = 'ajaia_session';
 
 // ---------- small helpers ----------
 class HttpError extends Error {
-  constructor(status, message) {
+  readonly status: number;
+  constructor(status: number, message: string) {
     super(message);
     this.status = status;
   }
 }
 
-function parse(schema, data) {
+function parse<S extends z.ZodType>(schema: S, data: unknown): z.output<S> {
   const r = schema.safeParse(data);
   if (!r.success) throw new HttpError(400, r.error.issues.map((i) => i.message).join('; '));
   return r.data;
@@ -34,7 +36,11 @@ const titleSchema = z
 const contentSchema = z
   .string({ error: 'Content must be text' })
   .refine((s) => Buffer.byteLength(s, 'utf8') <= LIMITS.contentMaxBytes, 'Document is too large (max 1 MB)');
-const idSchema = z.coerce.number({ error: 'Invalid id' }).int('Invalid id').positive('Invalid id').max(2147483647, 'Invalid id');
+const idSchema = z.coerce
+  .number({ error: 'Invalid id' })
+  .int('Invalid id')
+  .positive('Invalid id')
+  .max(2147483647, 'Invalid id');
 
 const schemas = {
   login: z.object({ email: z.string().trim().toLowerCase().email('Enter a valid email') }),
@@ -51,12 +57,55 @@ const schemas = {
     .strict(),
 };
 
+// Request bodies, typed from the same schemas that validate them.
+export type LoginBody = z.infer<typeof schemas.login>;
+export type CreateDocBody = z.infer<typeof schemas.createDoc>;
+export type UpdateDocBody = z.infer<typeof schemas.updateDoc>;
+export type ShareBody = z.infer<typeof schemas.share>;
+
+export type Role = 'owner' | 'edit' | 'view';
+export interface User {
+  id: number;
+  email: string;
+  name: string;
+}
+interface DocRow {
+  id: number;
+  title: string;
+  content: string;
+  owner_id: number;
+  created_at: Date;
+  updated_at: Date;
+  owner_email: string;
+  owner_name: string;
+}
+interface ShareRow {
+  user_id: number;
+  email: string;
+  name: string;
+  role: Role;
+}
+
+// requireUser sets req.user; handlers read it through currentUser().
+declare module 'express-serve-static-core' {
+  interface Request {
+    user?: User;
+  }
+  interface Locals {
+    requestId: string;
+  }
+}
+function currentUser(req: Request): User {
+  if (!req.user) throw new HttpError(401, 'Please sign in');
+  return req.user;
+}
+
 // Signed session cookie (HMAC-SHA256). Mock login: the cookie names a seeded user.
-function sign(value, secret) {
+function sign(value: string, secret: string): string {
   const mac = crypto.createHmac('sha256', secret).update(value).digest('base64url');
   return `${value}.${mac}`;
 }
-function unsign(signed, secret) {
+function unsign(signed: string | null, secret: string): string | null {
   if (!signed) return null;
   const i = signed.lastIndexOf('.');
   if (i < 0) return null;
@@ -66,7 +115,7 @@ function unsign(signed, secret) {
   if (expected.length !== given.length || !crypto.timingSafeEqual(expected, given)) return null;
   return value;
 }
-function snippetOf(html) {
+function snippetOf(html: string | null): string {
   const text = String(html || '')
     .replace(/<(br|\/p|\/h[1-6]|\/li)>/gi, ' ')
     .replace(/<[^>]*>/g, '')
@@ -81,7 +130,7 @@ function snippetOf(html) {
   return text.length > 160 ? `${text.slice(0, 157)}...` : text;
 }
 
-function readCookie(req, name) {
+function readCookie(req: Request, name: string): string | null {
   const header = req.headers.cookie || '';
   for (const part of header.split(';')) {
     const [k, ...v] = part.trim().split('=');
@@ -91,7 +140,15 @@ function readCookie(req, name) {
 }
 
 // ---------- app ----------
-export function createApp({ db, sessionSecret, isProd = false, staticDir = null, rateLimitPerMin = 300 }) {
+export interface AppOptions {
+  db: Db;
+  sessionSecret: string;
+  isProd?: boolean;
+  staticDir?: string | null;
+  rateLimitPerMin?: number;
+}
+
+export function createApp({ db, sessionSecret, isProd = false, staticDir = null, rateLimitPerMin = 300 }: AppOptions) {
   if (!sessionSecret) throw new Error('SESSION_SECRET is required');
   const app = express();
   app.disable('x-powered-by');
@@ -111,6 +168,12 @@ export function createApp({ db, sessionSecret, isProd = false, staticDir = null,
       },
     }),
   );
+  // Every response carries an id; error bodies repeat it so the UI can show it and logs can be matched.
+  app.use((_req, res, next) => {
+    res.locals.requestId = crypto.randomUUID();
+    res.setHeader('x-request-id', res.locals.requestId);
+    next();
+  });
   app.use(express.json({ limit: '2mb' }));
 
   app.get('/healthz', async (_req, res) => {
@@ -119,15 +182,31 @@ export function createApp({ db, sessionSecret, isProd = false, staticDir = null,
   });
 
   const api = express.Router();
-  api.use(rateLimit({ windowMs: 60_000, limit: rateLimitPerMin, standardHeaders: 'draft-8', legacyHeaders: false }));
-  const loginLimiter = rateLimit({ windowMs: 60_000, limit: 30, standardHeaders: 'draft-8', legacyHeaders: false });
+  const limiterOpts = {
+    windowMs: 60_000,
+    standardHeaders: 'draft-8',
+    legacyHeaders: false,
+    handler: (_req: Request, res: Response) => {
+      res
+        .status(429)
+        .json({ error: 'Too many requests. Please wait a minute and try again.', requestId: res.locals.requestId });
+    },
+  } as const;
+  api.use(rateLimit({ ...limiterOpts, limit: rateLimitPerMin }));
+  const loginLimiter = rateLimit({ ...limiterOpts, limit: 30 });
 
   // --- auth ---
-  const cookieOpts = { httpOnly: true, sameSite: 'lax', secure: isProd, path: '/', maxAge: 7 * 24 * 3600 * 1000 };
+  const cookieOpts = {
+    httpOnly: true,
+    sameSite: 'lax' as const,
+    secure: isProd,
+    path: '/',
+    maxAge: 7 * 24 * 3600 * 1000,
+  };
 
   api.post('/login', loginLimiter, async (req, res) => {
-    const { email } = parse(schemas.login, req.body);
-    const user = (await db.query('SELECT id, email, name FROM users WHERE email = $1', [email])).rows[0];
+    const { email }: LoginBody = parse(schemas.login, req.body);
+    const user = (await db.query<User>('SELECT id, email, name FROM users WHERE email = $1', [email])).rows[0];
     if (!user) throw new HttpError(404, 'No demo account with that email');
     res.cookie(COOKIE, sign(String(user.id), sessionSecret), cookieOpts);
     res.json({ user });
@@ -140,37 +219,44 @@ export function createApp({ db, sessionSecret, isProd = false, staticDir = null,
 
   // Seeded accounts for the login screen (demo only: no passwords exist).
   api.get('/demo-users', async (_req, res) => {
-    const { rows } = await db.query('SELECT email, name FROM users ORDER BY id');
+    const { rows } = await db.query<Pick<User, 'email' | 'name'>>('SELECT email, name FROM users ORDER BY id');
     res.json({ users: rows });
   });
 
-  async function requireUser(req, _res, next) {
+  async function requireUser(req: Request, _res: unknown, next: NextFunction): Promise<void> {
     const id = unsign(readCookie(req, COOKIE), sessionSecret);
     if (!id) throw new HttpError(401, 'Please sign in');
-    const user = (await db.query('SELECT id, email, name FROM users WHERE id = $1', [Number(id)])).rows[0];
+    const user = (await db.query<User>('SELECT id, email, name FROM users WHERE id = $1', [Number(id)])).rows[0];
     if (!user) throw new HttpError(401, 'Please sign in');
     req.user = user;
     next();
   }
 
-  api.get('/me', requireUser, (req, res) => res.json({ user: req.user }));
+  api.get('/me', requireUser, (req, res) => {
+    res.json({ user: currentUser(req) });
+  });
 
   // --- access control: every document route goes through here ---
-  async function loadDocFor(user, rawId, need /* 'read' | 'edit' | 'owner' */) {
+  async function loadDocFor(
+    user: User,
+    rawId: unknown,
+    need: 'read' | 'edit' | 'owner',
+  ): Promise<{ doc: DocRow; role: Role }> {
     const id = parse(idSchema, rawId);
     const doc = (
-      await db.query(
+      await db.query<DocRow>(
         `SELECT d.id, d.title, d.content, d.owner_id, d.created_at, d.updated_at, u.email AS owner_email, u.name AS owner_name
          FROM documents d JOIN users u ON u.id = d.owner_id WHERE d.id = $1`,
         [id],
       )
     ).rows[0];
     if (!doc) throw new HttpError(404, 'Document not found');
-    let role = null;
+    let role: Role | null = null;
     if (doc.owner_id === user.id) role = 'owner';
     else {
-      const share = (await db.query('SELECT role FROM shares WHERE document_id = $1 AND user_id = $2', [id, user.id]))
-        .rows[0];
+      const share = (
+        await db.query<{ role: Role }>('SELECT role FROM shares WHERE document_id = $1 AND user_id = $2', [id, user.id])
+      ).rows[0];
       if (share) role = share.role;
     }
     if (!role) throw new HttpError(403, 'You do not have access to this document');
@@ -179,8 +265,8 @@ export function createApp({ db, sessionSecret, isProd = false, staticDir = null,
     return { doc, role };
   }
 
-  async function sharesOf(docId) {
-    const { rows } = await db.query(
+  async function sharesOf(docId: number): Promise<ShareRow[]> {
+    const { rows } = await db.query<ShareRow>(
       `SELECT u.id AS user_id, u.email, u.name, s.role FROM shares s JOIN users u ON u.id = s.user_id
        WHERE s.document_id = $1 ORDER BY u.email`,
       [docId],
@@ -188,7 +274,7 @@ export function createApp({ db, sessionSecret, isProd = false, staticDir = null,
     return rows;
   }
 
-  function present(doc, role, shares) {
+  function present(doc: DocRow, role: Role, shares: ShareRow[] | null) {
     return {
       id: doc.id,
       title: doc.title,
@@ -205,36 +291,37 @@ export function createApp({ db, sessionSecret, isProd = false, staticDir = null,
   api.get('/documents', requireUser, async (req, res) => {
     // Optional search: ?q= is a case-insensitive literal substring match on title or text
     // (parameterised strpos, so % and _ have no special meaning), max 50 per list.
+    const user = currentUser(req);
     const q = parse(z.string().trim().max(100, 'Search is too long').optional(), req.query.q || undefined);
     const pattern = q ? q.toLowerCase() : null;
     const owned = (
-      await db.query(
+      await db.query<Pick<DocRow, 'id' | 'title' | 'content' | 'updated_at'>>(
         `SELECT id, title, content, updated_at FROM documents WHERE owner_id = $1
          ${pattern ? 'AND (strpos(lower(title), $2) > 0 OR strpos(lower(content), $2) > 0)' : ''}
          ORDER BY updated_at DESC LIMIT 50`,
-        pattern ? [req.user.id, pattern] : [req.user.id],
+        pattern ? [user.id, pattern] : [user.id],
       )
     ).rows;
     const shared = (
-      await db.query(
+      await db.query<Omit<DocRow, 'owner_id' | 'created_at'> & { role: Role }>(
         `SELECT d.id, d.title, d.content, d.updated_at, s.role, u.email AS owner_email, u.name AS owner_name
          FROM shares s JOIN documents d ON d.id = s.document_id JOIN users u ON u.id = d.owner_id
          WHERE s.user_id = $1
          ${pattern ? 'AND (strpos(lower(d.title), $2) > 0 OR strpos(lower(d.content), $2) > 0)' : ''}
          ORDER BY d.updated_at DESC LIMIT 50`,
-        pattern ? [req.user.id, pattern] : [req.user.id],
+        pattern ? [user.id, pattern] : [user.id],
       )
     ).rows;
     const shareRows = owned.length
       ? (
-          await db.query(
+          await db.query<{ document_id: number; name: string; email: string; role: Role }>(
             `SELECT s.document_id, u.name, u.email, s.role FROM shares s JOIN users u ON u.id = s.user_id
              JOIN documents d ON d.id = s.document_id WHERE d.owner_id = $1 ORDER BY u.email`,
-            [req.user.id],
+            [user.id],
           )
         ).rows
       : [];
-    const sharedWith = (docId) =>
+    const sharedWith = (docId: number) =>
       shareRows.filter((s) => s.document_id === docId).map(({ name, email, role }) => ({ name, email, role }));
     res.json({
       owned: owned.map((d) => ({
@@ -242,7 +329,7 @@ export function createApp({ db, sessionSecret, isProd = false, staticDir = null,
         title: d.title,
         updatedAt: d.updated_at,
         snippet: snippetOf(d.content),
-        ownerName: req.user.name,
+        ownerName: user.name,
         sharedWith: sharedWith(d.id),
       })),
       shared: shared.map((d) => ({
@@ -258,47 +345,53 @@ export function createApp({ db, sessionSecret, isProd = false, staticDir = null,
   });
 
   api.post('/documents', requireUser, async (req, res) => {
-    const body = parse(schemas.createDoc, req.body ?? {});
+    const user = currentUser(req);
+    const body: CreateDocBody = parse(schemas.createDoc, req.body ?? {});
     const title = body.title ?? 'Untitled document';
     const content = sanitizeDocHtml(body.content ?? '');
     const doc = (
-      await db.query('INSERT INTO documents (owner_id, title, content) VALUES ($1, $2, $3) RETURNING id', [
-        req.user.id,
-        title,
-        content,
-      ])
+      await db.query<{ id: number }>(
+        'INSERT INTO documents (owner_id, title, content) VALUES ($1, $2, $3) RETURNING id',
+        [user.id, title, content],
+      )
     ).rows[0];
-    const { doc: full } = await loadDocFor(req.user, doc.id, 'owner');
+    const { doc: full } = await loadDocFor(user, doc.id, 'owner');
     res.status(201).json({ document: present(full, 'owner', []) });
   });
 
   api.get('/documents/:id', requireUser, async (req, res) => {
-    const { doc, role } = await loadDocFor(req.user, req.params.id, 'read');
+    const { doc, role } = await loadDocFor(currentUser(req), req.params.id, 'read');
     res.json({ document: present(doc, role, role === 'owner' ? await sharesOf(doc.id) : null) });
   });
 
   api.patch('/documents/:id', requireUser, async (req, res) => {
-    const { doc } = await loadDocFor(req.user, req.params.id, 'edit');
-    const body = parse(schemas.updateDoc, req.body ?? {});
+    const { doc } = await loadDocFor(currentUser(req), req.params.id, 'edit');
+    const body: UpdateDocBody = parse(schemas.updateDoc, req.body ?? {});
     const title = body.title ?? doc.title;
     const content = body.content !== undefined ? sanitizeDocHtml(body.content) : doc.content;
     const row = (
-      await db.query('UPDATE documents SET title = $1, content = $2, updated_at = NOW() WHERE id = $3 RETURNING updated_at', [
-        title,
-        content,
-        doc.id,
-      ])
+      await db.query<{ updated_at: Date }>(
+        'UPDATE documents SET title = $1, content = $2, updated_at = NOW() WHERE id = $3 RETURNING updated_at',
+        [title, content, doc.id],
+      )
     ).rows[0];
     res.json({ ok: true, updatedAt: row.updated_at, title });
   });
 
   // Download: same read check as opening the document.
   api.get('/documents/:id/export', requireUser, async (req, res) => {
-    const { doc } = await loadDocFor(req.user, req.params.id, 'read');
-    const format = parse(z.enum(['md', 'html', 'docx'], { error: 'Format must be md, html or docx' }), req.query.format ?? 'md');
+    const { doc } = await loadDocFor(currentUser(req), req.params.id, 'read');
+    const format = parse(
+      z.enum(['md', 'html', 'docx'], { error: 'Format must be md, html or docx' }),
+      req.query.format ?? 'md',
+    );
     const { ext, type } = EXPORT_FORMATS[format];
     const body =
-      format === 'md' ? toMarkdown(doc.title, doc.content) : format === 'html' ? toHtml(doc.title, doc.content) : await toDocx(doc.title, doc.content);
+      format === 'md'
+        ? toMarkdown(doc.title, doc.content)
+        : format === 'html'
+          ? toHtml(doc.title, doc.content)
+          : await toDocx(doc.title, doc.content);
     res.setHeader('Content-Type', type);
     res.setHeader('Content-Disposition', `attachment; filename="${exportFilename(doc.title, ext)}"`);
     res.setHeader('Cache-Control', 'private, no-store');
@@ -306,7 +399,7 @@ export function createApp({ db, sessionSecret, isProd = false, staticDir = null,
   });
 
   api.delete('/documents/:id', requireUser, async (req, res) => {
-    const { doc } = await loadDocFor(req.user, req.params.id, 'owner');
+    const { doc } = await loadDocFor(currentUser(req), req.params.id, 'owner');
     await db.query('DELETE FROM shares WHERE document_id = $1', [doc.id]);
     await db.query('DELETE FROM documents WHERE id = $1', [doc.id]);
     res.json({ ok: true });
@@ -314,9 +407,9 @@ export function createApp({ db, sessionSecret, isProd = false, staticDir = null,
 
   // --- sharing (owner only) ---
   api.post('/documents/:id/shares', requireUser, async (req, res) => {
-    const { doc } = await loadDocFor(req.user, req.params.id, 'owner');
-    const { email, role } = parse(schemas.share, req.body ?? {});
-    const target = (await db.query('SELECT id FROM users WHERE email = $1', [email])).rows[0];
+    const { doc } = await loadDocFor(currentUser(req), req.params.id, 'owner');
+    const { email, role }: ShareBody = parse(schemas.share, req.body ?? {});
+    const target = (await db.query<{ id: number }>('SELECT id FROM users WHERE email = $1', [email])).rows[0];
     if (!target) throw new HttpError(404, `No user with email ${email}`);
     if (target.id === doc.owner_id) throw new HttpError(400, 'You already own this document');
     await db.query(
@@ -328,7 +421,7 @@ export function createApp({ db, sessionSecret, isProd = false, staticDir = null,
   });
 
   api.delete('/documents/:id/shares/:userId', requireUser, async (req, res) => {
-    const { doc } = await loadDocFor(req.user, req.params.id, 'owner');
+    const { doc } = await loadDocFor(currentUser(req), req.params.id, 'owner');
     const userId = parse(idSchema, req.params.userId);
     await db.query('DELETE FROM shares WHERE document_id = $1 AND user_id = $2', [doc.id, userId]);
     res.json({ shares: await sharesOf(doc.id) });
@@ -336,35 +429,41 @@ export function createApp({ db, sessionSecret, isProd = false, staticDir = null,
 
   // --- import a file into a NEW document ---
   const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: MAX_IMPORT_BYTES, files: 1 } });
-  api.post('/import', requireUser, (req, res, next) => {
-    upload.single('file')(req, res, (err) => {
-      if (err?.code === 'LIMIT_FILE_SIZE') return next(new HttpError(413, 'File is too large (max 1 MB)'));
-      if (err) return next(new HttpError(400, 'Upload failed'));
-      next();
-    });
-  }, async (req, res) => {
-    if (!req.file) throw new HttpError(400, 'Choose a file to import');
-    const ext = path.extname(req.file.originalname || '').toLowerCase();
-    if (!IMPORT_TYPES.includes(ext)) {
-      throw new HttpError(415, `Unsupported file type "${ext || 'none'}". Supported: ${IMPORT_TYPES.join(', ')}`);
-    }
-    let html;
-    try {
-      html = await importFileToHtml(ext, req.file.buffer);
-    } catch {
-      throw new HttpError(422, 'Could not read that file. Is it a valid ' + ext + ' file?');
-    }
-    const base = path.basename(req.file.originalname, ext).trim().slice(0, LIMITS.titleMax) || 'Imported document';
-    const doc = (
-      await db.query('INSERT INTO documents (owner_id, title, content) VALUES ($1, $2, $3) RETURNING id', [
-        req.user.id,
-        base,
-        sanitizeDocHtml(html),
-      ])
-    ).rows[0];
-    const { doc: full } = await loadDocFor(req.user, doc.id, 'owner');
-    res.status(201).json({ document: present(full, 'owner', []) });
-  });
+  api.post(
+    '/import',
+    requireUser,
+    (req, res, next) => {
+      upload.single('file')(req, res, (err: unknown) => {
+        if (err instanceof multer.MulterError && err.code === 'LIMIT_FILE_SIZE')
+          return next(new HttpError(413, 'File is too large (max 1 MB)'));
+        if (err) return next(new HttpError(400, 'Upload failed'));
+        next();
+      });
+    },
+    async (req, res) => {
+      const user = currentUser(req);
+      if (!req.file) throw new HttpError(400, 'Choose a file to import');
+      const ext = path.extname(req.file.originalname || '').toLowerCase();
+      if (!IMPORT_TYPES.includes(ext)) {
+        throw new HttpError(415, `Unsupported file type "${ext || 'none'}". Supported: ${IMPORT_TYPES.join(', ')}`);
+      }
+      let html: string;
+      try {
+        html = await importFileToHtml(ext, req.file.buffer);
+      } catch {
+        throw new HttpError(422, 'Could not read that file. Is it a valid ' + ext + ' file?');
+      }
+      const base = path.basename(req.file.originalname, ext).trim().slice(0, LIMITS.titleMax) || 'Imported document';
+      const doc = (
+        await db.query<{ id: number }>(
+          'INSERT INTO documents (owner_id, title, content) VALUES ($1, $2, $3) RETURNING id',
+          [user.id, base, sanitizeDocHtml(html)],
+        )
+      ).rows[0];
+      const { doc: full } = await loadDocFor(user, doc.id, 'owner');
+      res.status(201).json({ document: present(full, 'owner', []) });
+    },
+  );
 
   api.use((_req, _res, next) => next(new HttpError(404, 'Not found')));
   app.use('/api', api);
@@ -375,15 +474,27 @@ export function createApp({ db, sessionSecret, isProd = false, staticDir = null,
     app.get(/^\/(?!api\/).*/, (_req, res) => res.sendFile(path.join(staticDir, 'index.html')));
   }
 
-  // --- errors: JSON, no stack traces to clients ---
-  // eslint-disable-next-line no-unused-vars
-  app.use((err, _req, res, _next) => {
-    if (err?.type === 'entity.too.large') return res.status(413).json({ error: 'Request is too large' });
-    if (err?.type === 'entity.parse.failed') return res.status(400).json({ error: 'Invalid JSON body' });
-    const status = err instanceof HttpError ? err.status : 500;
-    if (status === 500) console.error(err);
-    res.status(status).json({ error: status === 500 ? 'Something went wrong' : err.message });
-  });
+  // --- errors: JSON {error, requestId}; never a stack trace to clients ---
+  const onError: ErrorRequestHandler = (err: unknown, _req, res, _next) => {
+    const { requestId } = res.locals;
+    // body-parser marks its errors with a `type`
+    const type = typeof err === 'object' && err !== null && 'type' in err ? err.type : undefined;
+    if (type === 'entity.too.large') {
+      res.status(413).json({ error: 'Request is too large', requestId });
+      return;
+    }
+    if (type === 'entity.parse.failed') {
+      res.status(400).json({ error: 'Invalid JSON body', requestId });
+      return;
+    }
+    if (err instanceof HttpError) {
+      res.status(err.status).json({ error: err.message, requestId });
+      return;
+    }
+    console.error(`[${requestId}]`, err);
+    res.status(500).json({ error: 'Something went wrong', requestId });
+  };
+  app.use(onError);
 
   return app;
 }

@@ -1,0 +1,21 @@
+{
+  // Type-checks the server, the Vercel function, the API tests and the tool configs.
+  // `npm run typecheck` runs tsc --noEmit with this file; tsconfig.build.json emits server/ and api/ to build/.
+  "compilerOptions": {
+    "target": "ES2023",
+    "lib": ["ES2023"],
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "types": ["node"],
+    "strict": true,
+    "noImplicitOverride": true,
+    "noFallthroughCasesInSwitch": true,
+    "isolatedModules": true,
+    "esModuleInterop": true,
+    "forceConsistentCasingInFileNames": true,
+    "skipLibCheck": true,
+    "rootDir": ".",
+    "outDir": "build"
+  },
+  "include": ["server", "api", "test", "playwright.config.ts", "vite.config.ts"]
+}
