@@ -135,7 +135,12 @@ function Section({ id, title, docs, shared, empty, loading }) {
           ))}
         </ul>
       ) : docs.length === 0 ? (
-        <div className="empty">{empty}</div>
+        <div className="empty">
+          <span className="empty-art" aria-hidden="true">
+            <Icon name={shared ? 'users' : 'doc'} size={28} />
+          </span>
+          {empty}
+        </div>
       ) : (
         <ul className="doc-grid">
           {docs.map((d) => (
@@ -229,13 +234,13 @@ function DocList({ lists, loading, onCreate, onPickFile, busy, tab, setTab }) {
       <div className="home-head">
         <div>
           <h1 className="home-title">Documents</h1>
-          <p className="muted small home-hint">{IMPORT_HINT}. Imports open as new, editable documents.</p>
+          <p className="muted small home-hint">Import .txt, .md or .docx files up to 1 MB as new, editable documents.</p>
         </div>
         <div className="home-actions">
           <button className="btn" onClick={onPickFile} disabled={busy}>
-            <Icon name="upload" /> Import file
+            <Icon name="upload" /> Import<span className="desktop-only">&nbsp;file</span>
           </button>
-          <button className="btn btn-primary" onClick={onCreate} disabled={busy}>
+          <button className="btn btn-primary desktop-only" onClick={onCreate} disabled={busy}>
             <Icon name="plus" /> New document
           </button>
         </div>
@@ -280,20 +285,18 @@ function DocList({ lists, loading, onCreate, onPickFile, busy, tab, setTab }) {
       />
       <nav className="bottom-nav" aria-label="Documents">
         <button className={`nav-item ${tab === 'owned' ? 'is-current' : ''}`} aria-current={tab === 'owned' ? 'page' : undefined} onClick={() => setTab('owned')}>
-          <Icon name="doc" size={20} />
+          <Icon name="doc" size={22} />
           <span>My docs</span>
         </button>
+        <button className="nav-new" onClick={onCreate} disabled={busy} aria-label="New document">
+          <Icon name="plus" size={26} weight={2.25} />
+        </button>
         <button className={`nav-item ${tab === 'shared' ? 'is-current' : ''}`} aria-current={tab === 'shared' ? 'page' : undefined} onClick={() => setTab('shared')}>
-          <Icon name="users" size={20} />
-          <span>Shared{lists.shared.length ? ` (${lists.shared.length})` : ''}</span>
-        </button>
-        <button className="nav-item" onClick={onPickFile} disabled={busy}>
-          <Icon name="upload" size={20} />
-          <span>Import</span>
-        </button>
-        <button className="nav-item nav-new" onClick={onCreate} disabled={busy} aria-label="New document">
-          <Icon name="plus" size={22} />
-          <span>New</span>
+          <span className="nav-icon">
+            <Icon name="users" size={22} />
+            {lists.shared.length > 0 && <span className="nav-badge">{lists.shared.length}</span>}
+          </span>
+          <span>Shared</span>
         </button>
       </nav>
     </main>

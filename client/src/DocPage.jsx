@@ -214,6 +214,12 @@ function Sheet({ mobile, open, onClose, label, className, as = 'div', children }
   );
 }
 
+const DOWNLOADS = [
+  ['docx', 'Word document', '.docx'],
+  ['md', 'Markdown', '.md'],
+  ['html', 'Web page', '.html'],
+];
+
 function DownloadMenu({ doc, mobile }) {
   const [open, setOpen] = useState(false);
   const btn = useRef(null);
@@ -229,11 +235,7 @@ function DownloadMenu({ doc, mobile }) {
     document.addEventListener('pointerdown', onDown);
     return () => document.removeEventListener('pointerdown', onDown);
   }, [open, mobile]);
-  const items = [
-    ['docx', 'Word document', '.docx'],
-    ['md', 'Markdown', '.md'],
-    ['html', 'Web page', '.html'],
-  ];
+  const items = DOWNLOADS;
   const onKey = (e) => {
     const links = [...menu.current.querySelectorAll('a')];
     const i = links.indexOf(document.activeElement);
@@ -268,6 +270,67 @@ function DownloadMenu({ doc, mobile }) {
         </div>
       </Sheet>
     </div>
+  );
+}
+
+function MoreSheet({ doc, isOwner, onFind, onShare, onDelete }) {
+  const [open, setOpen] = useState(false);
+  const btn = useRef(null);
+  const close = useCallback(() => {
+    setOpen(false);
+    btn.current?.focus();
+  }, []);
+  const act = (fn) => () => {
+    setOpen(false);
+    fn();
+  };
+  return (
+    <>
+      <button
+        ref={btn}
+        className="icon-btn more-btn"
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        aria-label="Document actions"
+        onClick={() => setOpen(true)}
+      >
+        <Icon name="more" size={22} weight={3} />
+      </button>
+      <Sheet mobile open={open} onClose={close} label="Document actions" className="menu">
+        <h3 className="sheet-title">{doc.title}</h3>
+        <div className="sheet-group">
+          {isOwner && (
+            <button type="button" className="menu-item" onClick={act(onShare)}>
+              <Icon name="share" />
+              <span className="grow">Share</span>
+              <span className="muted small">{doc.shares?.length ? `${doc.shares.length} with access` : 'Only you'}</span>
+            </button>
+          )}
+          <button type="button" className="menu-item" onClick={act(onFind)}>
+            <Icon name="search" />
+            <span className="grow">Find in document</span>
+          </button>
+        </div>
+        <p className="sheet-label">Download as</p>
+        <div className="sheet-group">
+          {DOWNLOADS.map(([fmt, name, ext]) => (
+            <a key={fmt} className="menu-item" href={api.exportUrl(doc.id, fmt)} download onClick={() => setOpen(false)}>
+              <Icon name="download" />
+              <span className="grow">{name}</span>
+              <span className="muted small">{ext}</span>
+            </a>
+          ))}
+        </div>
+        {isOwner && (
+          <div className="sheet-group">
+            <button type="button" className="menu-item menu-danger" onClick={act(onDelete)}>
+              <Icon name="trash" />
+              <span className="grow">Delete document</span>
+            </button>
+          </div>
+        )}
+      </Sheet>
+    </>
   );
 }
 
@@ -332,10 +395,23 @@ function SharePanel({ doc, users, user, toast, onShares, mobile, onClose }) {
             </option>
           ))}
         </datalist>
-        <select value={role} onChange={(e) => setRole(e.target.value)} aria-label="Access level">
-          <option value="edit">Can edit</option>
-          <option value="view">View only</option>
-        </select>
+        <div className="roles" role="radiogroup" aria-label="Access level">
+          {[
+            ['edit', 'Can edit'],
+            ['view', 'View only'],
+          ].map(([value, label]) => (
+            <button
+              key={value}
+              type="button"
+              role="radio"
+              aria-checked={role === value}
+              className={`role-chip ${role === value ? 'is-on' : ''}`}
+              onClick={() => setRole(value)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
         <button className="btn btn-primary" disabled={busy || !email.trim()}>
           {busy ? 'Adding…' : 'Add person'}
         </button>
@@ -561,6 +637,15 @@ export default function DocPage({ id, user, users, toast }) {
             )}
           </div>
         </div>
+        {mobile ? (
+          <MoreSheet
+            doc={{ ...doc, title }}
+            isOwner={isOwner}
+            onFind={() => setFindOpen(true)}
+            onShare={() => setShowShare(true)}
+            onDelete={remove}
+          />
+        ) : (
         <div className="docbar-actions">
           <button
             className="btn btn-quiet"
@@ -588,6 +673,7 @@ export default function DocPage({ id, user, users, toast }) {
             </button>
           )}
         </div>
+        )}
       </div>
       <div className={`doc-layout ${isOwner && showShare && !mobile ? 'with-share' : ''}`}>
         <div className="editor-col">

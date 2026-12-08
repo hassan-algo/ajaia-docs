@@ -20,10 +20,12 @@ const PATHS = {
   check: 'M5 12.5 10 17l9-10',
   search: 'M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM20 20l-4-4',
   up: 'M6 15l6-6 6 6',
+  more: 'M5 12h.01M12 12h.01M19 12h.01',
+  find: 'M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM20 20l-4-4',
   down: 'M6 9l6 6 6-6',
 };
 
-export function Icon({ name, size = 18 }) {
+export function Icon({ name, size = 18, weight = 1.75 }) {
   return (
     <svg
       className="icon"
@@ -32,7 +34,7 @@ export function Icon({ name, size = 18 }) {
       viewBox="0 0 24 24"
       fill="none"
       stroke="currentColor"
-      strokeWidth="1.75"
+      strokeWidth={weight}
       strokeLinecap="round"
       strokeLinejoin="round"
       aria-hidden="true"

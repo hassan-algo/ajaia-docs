@@ -160,6 +160,12 @@ test.describe('phone (390px)', () => {
     const nav = page.getByRole('navigation', { name: 'Documents' });
     await expect(nav).toBeVisible();
     await noOverflow();
+    // Tab bar switches between the two lists
+    await nav.getByRole('button', { name: /Shared/ }).click();
+    await expect(page.getByRole('heading', { name: /Shared with me/ })).toBeVisible();
+    await expect(page.getByRole('heading', { name: /My documents/ })).toBeHidden();
+    await nav.getByRole('button', { name: /My docs/ }).click();
+    await expect(page.getByRole('heading', { name: /My documents/ })).toBeVisible();
 
     await nav.getByRole('button', { name: 'New document' }).click();
     const toolbar = page.getByRole('toolbar', { name: 'Formatting' });
@@ -169,12 +175,25 @@ test.describe('phone (390px)', () => {
     expect(bold.height).toBeGreaterThanOrEqual(44);
     await noOverflow();
 
-    await page.getByRole('button', { name: /^Share/ }).click();
+    // Actions live in a bottom sheet behind the ⋯ button
+    await page.getByRole('button', { name: 'Document actions' }).click();
+    const actions = page.getByRole('dialog', { name: 'Document actions' });
+    await expect(actions).toBeVisible();
+    await expect(actions.getByRole('link', { name: /Word document/ })).toHaveAttribute('href', /format=docx/);
+    await expect(actions.getByRole('link', { name: /Markdown/ })).toBeVisible();
+    await actions.getByRole('button', { name: /^Share/ }).click();
+    await expect(actions).toHaveCount(0);
+
     const sheet = page.getByRole('dialog', { name: 'Share' });
     await expect(sheet).toBeVisible();
     expect((await sheet.boundingBox()).width).toBeLessThanOrEqual(390);
     const fontSize = await page.getByLabel('Email to share with').evaluate((el) => parseFloat(getComputedStyle(el).fontSize));
     expect(fontSize).toBeGreaterThanOrEqual(16);
+    await sheet.getByRole('radio', { name: 'View only' }).click();
+    await expect(sheet.getByRole('radio', { name: 'View only' })).toHaveAttribute('aria-checked', 'true');
+    await page.getByLabel('Email to share with').fill('bob@demo.com');
+    await sheet.getByRole('button', { name: 'Add person' }).click();
+    await expect(sheet.locator('.share-list').getByText('bob@demo.com')).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(sheet).toHaveCount(0);
     await noOverflow();
