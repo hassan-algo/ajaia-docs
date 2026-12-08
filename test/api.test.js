@@ -1,5 +1,6 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { newDb } from 'pg-mem';
 import { createApp } from '../server/app.js';
 import { migrate } from '../server/db.js';
@@ -143,6 +144,19 @@ test('import: .md and .txt become new editable documents; bad type and size are 
   const txt = await upload(cookie, 'plain.txt', 'line one\nline two\n\n<b>second</b> para');
   assert.equal(txt.status, 201);
   assert.match(txt.body.document.content, /<p>line one<br \/>line two<\/p><p>&lt;b&gt;second&lt;\/b&gt; para<\/p>/);
+
+  const docx = await upload(
+    cookie,
+    'brief.docx',
+    readFileSync(new URL('../samples/sample.docx', import.meta.url)),
+    'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  );
+  assert.equal(docx.status, 201);
+  assert.match(docx.body.document.content, /<h1>Project brief<\/h1>/);
+  assert.match(docx.body.document.content, /<strong>bold<\/strong>/);
+
+  const fakeDocx = await upload(cookie, 'broken.docx', 'not a zip');
+  assert.equal(fakeDocx.status, 422);
 
   const exe = await upload(cookie, 'virus.exe', 'MZ');
   assert.equal(exe.status, 415);
