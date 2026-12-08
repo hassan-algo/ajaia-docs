@@ -97,7 +97,7 @@ test('share with Bob: it appears under "Shared with me"; Carol gets access denie
 
   await switchUser(page, 'carol@demo.com');
   await page.goto(docUrl);
-  await expect(page.getByRole('heading', { name: 'Access denied' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: "This document hasn't been shared with you" })).toBeVisible();
 });
 
 test('search filters the list; find in document highlights matches', async ({ page }) => {

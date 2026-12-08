@@ -4,6 +4,7 @@ import StarterKit from '@tiptap/starter-kit';
 import { api, TITLE_MAX } from './api.js';
 import { Find, setFind } from './find.js';
 import { Avatar, Icon, MOBILE, useEscape, useMedia } from './ui.jsx';
+import { ErrorBoundary, ErrorScreen, kindFor, RETRYABLE } from './errors.jsx';
 
 const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform);
 const MOD = isMac ? '⌘' : 'Ctrl';
@@ -28,6 +29,23 @@ function useKeyboardInset() {
   }, []);
 }
 
+function ToolBtn({ editor, on, active, label, title, disabled, className = '' }) {
+  return (
+    <button
+      type="button"
+      className={`tool ${active ? 'is-active' : ''} ${className}`}
+      aria-pressed={active ?? undefined}
+      aria-label={title}
+      title={title}
+      disabled={disabled}
+      onMouseDown={(e) => e.preventDefault()}
+      onClick={() => on(editor.chain().focus()).run()}
+    >
+      {label}
+    </button>
+  );
+}
+
 function Toolbar({ editor }) {
   const s = useEditorState({
     editor,
@@ -44,36 +62,22 @@ function Toolbar({ editor }) {
       canRedo: e.can().redo(),
     }),
   });
-  const B = ({ on, active, label, title, disabled, className = '' }) => (
-    <button
-      type="button"
-      className={`tool ${active ? 'is-active' : ''} ${className}`}
-      aria-pressed={active ?? undefined}
-      aria-label={title}
-      title={title}
-      disabled={disabled}
-      onMouseDown={(e) => e.preventDefault()}
-      onClick={() => on(editor.chain().focus()).run()}
-    >
-      {label}
-    </button>
-  );
   return (
     <div className="toolbar" role="toolbar" aria-label="Formatting">
-      <B on={(c) => c.undo()} label={<Icon name="undo" />} title={`Undo (${MOD}+Z)`} disabled={!s.canUndo} />
-      <B on={(c) => c.redo()} label={<Icon name="redo" />} title={`Redo (${MOD}+Shift+Z)`} disabled={!s.canRedo} />
+      <ToolBtn editor={editor} on={(c) => c.undo()} label={<Icon name="undo" />} title={`Undo (${MOD}+Z)`} disabled={!s.canUndo} />
+      <ToolBtn editor={editor} on={(c) => c.redo()} label={<Icon name="redo" />} title={`Redo (${MOD}+Shift+Z)`} disabled={!s.canRedo} />
       <span className="sep" aria-hidden="true" />
-      <B on={(c) => c.setParagraph()} label="Text" title="Normal text" active={!s.h1 && !s.h2 && !s.h3} className="tool-text" />
-      <B on={(c) => c.toggleHeading({ level: 1 })} label="H1" title={`Heading 1 (${MOD}+Alt+1)`} active={s.h1} />
-      <B on={(c) => c.toggleHeading({ level: 2 })} label="H2" title={`Heading 2 (${MOD}+Alt+2)`} active={s.h2} />
-      <B on={(c) => c.toggleHeading({ level: 3 })} label="H3" title={`Heading 3 (${MOD}+Alt+3)`} active={s.h3} />
+      <ToolBtn editor={editor} on={(c) => c.setParagraph()} label="Text" title="Normal text" active={!s.h1 && !s.h2 && !s.h3} className="tool-text" />
+      <ToolBtn editor={editor} on={(c) => c.toggleHeading({ level: 1 })} label="H1" title={`Heading 1 (${MOD}+Alt+1)`} active={s.h1} />
+      <ToolBtn editor={editor} on={(c) => c.toggleHeading({ level: 2 })} label="H2" title={`Heading 2 (${MOD}+Alt+2)`} active={s.h2} />
+      <ToolBtn editor={editor} on={(c) => c.toggleHeading({ level: 3 })} label="H3" title={`Heading 3 (${MOD}+Alt+3)`} active={s.h3} />
       <span className="sep" aria-hidden="true" />
-      <B on={(c) => c.toggleBold()} label={<b>B</b>} title={`Bold (${MOD}+B)`} active={s.bold} />
-      <B on={(c) => c.toggleItalic()} label={<i>I</i>} title={`Italic (${MOD}+I)`} active={s.italic} />
-      <B on={(c) => c.toggleUnderline()} label={<u>U</u>} title={`Underline (${MOD}+U)`} active={s.underline} />
+      <ToolBtn editor={editor} on={(c) => c.toggleBold()} label={<b>B</b>} title={`Bold (${MOD}+B)`} active={s.bold} />
+      <ToolBtn editor={editor} on={(c) => c.toggleItalic()} label={<i>I</i>} title={`Italic (${MOD}+I)`} active={s.italic} />
+      <ToolBtn editor={editor} on={(c) => c.toggleUnderline()} label={<u>U</u>} title={`Underline (${MOD}+U)`} active={s.underline} />
       <span className="sep" aria-hidden="true" />
-      <B on={(c) => c.toggleBulletList()} label={<Icon name="bullets" />} title={`Bulleted list (${MOD}+Shift+8)`} active={s.bullet} />
-      <B on={(c) => c.toggleOrderedList()} label={<Icon name="numbers" />} title={`Numbered list (${MOD}+Shift+7)`} active={s.ordered} />
+      <ToolBtn editor={editor} on={(c) => c.toggleBulletList()} label={<Icon name="bullets" />} title={`Bulleted list (${MOD}+Shift+8)`} active={s.bullet} />
+      <ToolBtn editor={editor} on={(c) => c.toggleOrderedList()} label={<Icon name="numbers" />} title={`Numbered list (${MOD}+Shift+7)`} active={s.ordered} />
     </div>
   );
 }
@@ -334,7 +338,7 @@ function MoreSheet({ doc, isOwner, onFind, onShare, onDelete }) {
   );
 }
 
-function SharePanel({ doc, users, user, toast, onShares, mobile, onClose }) {
+function SharePanel({ doc, users, user, toast, onShares, onClose }) {
   const [email, setEmail] = useState('');
   const [role, setRole] = useState('edit');
   const [busy, setBusy] = useState(false);
@@ -467,41 +471,51 @@ export default function DocPage({ id, user, users, toast }) {
   const pending = useRef({});
   const timer = useRef(null);
   const inFlight = useRef(false);
+  const [loadKey, setLoadKey] = useState(0);
   useKeyboardInset();
 
   useEffect(() => {
-    api
-      .getDoc(id)
-      .then((r) => {
+    let live = true;
+    api.getDoc(id).then(
+      (r) => {
+        if (!live) return;
         setDoc(r.document);
         setTitle(r.document.title);
         setSavedAt(r.document.updatedAt);
-      })
-      .catch(setError);
-  }, [id]);
+        setError(null);
+      },
+      (e) => live && setError(e),
+    );
+    return () => {
+      live = false;
+    };
+  }, [id, loadKey]);
 
-  const flush = useCallback(async () => {
-    clearTimeout(timer.current);
-    if (inFlight.current) {
-      timer.current = setTimeout(flush, 300);
-      return;
-    }
-    const patch = pending.current;
-    if (!Object.keys(patch).length) return;
-    pending.current = {};
-    inFlight.current = true;
-    setStatus('saving');
-    try {
-      const r = await api.updateDoc(id, patch);
-      setSavedAt(r.updatedAt);
-      setStatus(Object.keys(pending.current).length ? 'dirty' : 'saved');
-    } catch (e) {
-      pending.current = { ...patch, ...pending.current };
-      setStatus('error');
-      toast(`Changes not saved. ${e.message}`, 'error');
-    } finally {
-      inFlight.current = false;
-    }
+  const flush = useCallback(() => {
+    const run = async () => {
+      clearTimeout(timer.current);
+      if (inFlight.current) {
+        timer.current = setTimeout(run, 300);
+        return;
+      }
+      const patch = pending.current;
+      if (!Object.keys(patch).length) return;
+      pending.current = {};
+      inFlight.current = true;
+      setStatus('saving');
+      try {
+        const r = await api.updateDoc(id, patch);
+        setSavedAt(r.updatedAt);
+        setStatus(Object.keys(pending.current).length ? 'dirty' : 'saved');
+      } catch (e) {
+        pending.current = { ...patch, ...pending.current };
+        setStatus('error');
+        if (e.status !== 401) toast(`Changes not saved. ${e.message}`, 'error');
+      } finally {
+        inFlight.current = false;
+      }
+    };
+    return run();
   }, [id, toast]);
 
   const queue = useCallback(
@@ -530,7 +544,9 @@ export default function DocPage({ id, user, users, toast }) {
     };
     window.addEventListener('keydown', onKey);
     window.addEventListener('beforeunload', onUnload);
+    window.addEventListener('online', flush);
     return () => {
+      window.removeEventListener('online', flush);
       window.removeEventListener('keydown', onKey);
       window.removeEventListener('beforeunload', onUnload);
       flush();
@@ -547,22 +563,9 @@ export default function DocPage({ id, user, users, toast }) {
   const closeShare = useCallback(() => setShowShare(false), []);
 
   if (error) {
-    const heading = error.status === 403 ? 'Access denied' : error.status === 404 ? 'Document not found' : 'Something went wrong';
-    const msg =
-      error.status === 403
-        ? "You don't have access to this document. Ask the owner to share it with you."
-        : error.status === 404
-          ? 'This document does not exist or has been deleted.'
-          : `The document couldn't be loaded. ${error.message}`;
-    return (
-      <main className="center-panel">
-        <h2>{heading}</h2>
-        <p className="muted">{msg}</p>
-        <a className="btn" href="#/">
-          <Icon name="back" /> Back to documents
-        </a>
-      </main>
-    );
+    const kind = kindFor(error);
+    const retry = () => (setError(null), setLoadKey((k) => k + 1));
+    return <ErrorScreen kind={kind} error={error} onRetry={RETRYABLE.includes(kind) ? retry : undefined} />;
   }
   if (!doc)
     return (
@@ -677,6 +680,7 @@ export default function DocPage({ id, user, users, toast }) {
       </div>
       <div className={`doc-layout ${isOwner && showShare && !mobile ? 'with-share' : ''}`}>
         <div className="editor-col">
+          <ErrorBoundary compact>
           <Editor
             initialContent={doc.content}
             editable={editable}
@@ -685,6 +689,7 @@ export default function DocPage({ id, user, users, toast }) {
             setFindOpen={setFindOpen}
             mobile={mobile}
           />
+          </ErrorBoundary>
         </div>
         {isOwner && (
           <Sheet as="aside" mobile={mobile} open={showShare} onClose={closeShare} label="Share" className="share">
@@ -693,7 +698,6 @@ export default function DocPage({ id, user, users, toast }) {
               users={users}
               user={user}
               toast={toast}
-              mobile={mobile}
               onClose={closeShare}
               onShares={(shares) => setDoc((d) => ({ ...d, shares }))}
             />

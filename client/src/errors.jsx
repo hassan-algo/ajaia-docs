@@ -33,9 +33,10 @@ export function isChunkError(err) {
 
 export function ErrorScreen({ kind = 'crash', title, text, error, onRetry, home = true, compact = false }) {
   const k = KINDS[kind] || KINDS.crash;
+  const Tag = compact ? 'section' : 'main';
   const detail = error ? [error.status ? `HTTP ${error.status}` : null, error.message, error.requestId ? `Request ID: ${error.requestId}` : null].filter(Boolean).join('\n') : '';
   return (
-    <main className={`error-screen ${compact ? 'is-compact' : ''}`} role="alert" aria-live="assertive">
+    <Tag className={`error-screen ${compact ? 'is-compact' : ''}`} role="alert">
       <span className={`error-art error-${kind}`} aria-hidden="true">
         <Icon name={k.icon} size={28} />
       </span>
@@ -54,7 +55,7 @@ export function ErrorScreen({ kind = 'crash', title, text, error, onRetry, home 
           )
         )}
         {home && (
-          <a className="btn" href="#/" onClick={() => window.location.pathname !== '/' && (window.location.href = '/#/')}>
+          <a className="btn" href={window.location.pathname === '/' ? '#/' : '/#/'}>
             <Icon name="back" /> Back to documents
           </a>
         )}
@@ -65,7 +66,7 @@ export function ErrorScreen({ kind = 'crash', title, text, error, onRetry, home 
           <pre>{detail}</pre>
         </details>
       )}
-    </main>
+    </Tag>
   );
 }
 
@@ -82,6 +83,12 @@ export class ErrorBoundary extends Component {
     console.error('UI error', error, info?.componentStack);
   }
   reset = () => this.setState({ error: null });
+  componentDidMount() {
+    window.addEventListener('hashchange', this.reset);
+  }
+  componentWillUnmount() {
+    window.removeEventListener('hashchange', this.reset);
+  }
   render() {
     const { error } = this.state;
     if (!error) return this.props.children;
@@ -95,6 +102,20 @@ export class ErrorBoundary extends Component {
     );
   }
 }
+
+// A full page for errors that happen outside the signed-in layout (boot, unknown address, new version).
+export function StandaloneError(props) {
+  return (
+    <div className="standalone">
+      <a className="brand" href="/#/" aria-label="Ajaia Docs home">
+        <span className="logo" aria-hidden="true" /> <span className="brand-name">Ajaia Docs</span>
+      </a>
+      <ErrorScreen {...props} />
+    </div>
+  );
+}
+
+export const RETRYABLE = ['offline', 'server', 'rate-limited', 'crash'];
 
 export function useOnline() {
   const [online, setOnline] = useState(() => navigator.onLine);

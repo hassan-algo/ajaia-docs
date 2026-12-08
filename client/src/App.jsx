@@ -2,7 +2,9 @@ import { useCallback, useDeferredValue, useEffect, useRef, useState } from 'reac
 import { api, IMPORT_ACCEPT, IMPORT_HINT, MAX_IMPORT_BYTES } from './api.js';
 import DocPage from './DocPage.jsx';
 import { Avatar, Icon, timeAgo } from './ui.jsx';
+import { ErrorScreen, kindFor, StandaloneError, useOnline } from './errors.jsx';
 
+// Routes: "#/" (documents) and "#/doc/:id". Anything else, including a path other than "/", is not found.
 function useHashRoute() {
   const [hash, setHash] = useState(window.location.hash);
   useEffect(() => {
@@ -10,8 +12,12 @@ function useHashRoute() {
     window.addEventListener('hashchange', on);
     return () => window.removeEventListener('hashchange', on);
   }, []);
-  const m = hash.match(/^#\/doc\/(\d+)/);
-  return { docId: m ? Number(m[1]) : null };
+  const path = window.location.pathname;
+  if (path !== '/' && path !== '/index.html') return { docId: null, notFound: true };
+  const h = hash.replace(/^#/, '');
+  if (h === '' || h === '/') return { docId: null, notFound: false };
+  const m = h.match(/^\/doc\/(\d+)\/?$/);
+  return m ? { docId: Number(m[1]), notFound: false } : { docId: null, notFound: true };
 }
 
 export function go(path) {
@@ -33,7 +39,7 @@ function Toasts({ toasts, dismiss }) {
   );
 }
 
-function Login({ users, onLogin }) {
+function Login({ users, usersError, onRetryUsers, note, onLogin }) {
   return (
     <main className="login">
       <div className="login-card">
@@ -41,9 +47,23 @@ function Login({ users, onLogin }) {
           <span className="logo" aria-hidden="true" /> Ajaia Docs
         </div>
         <h1 className="login-title">Sign in</h1>
+        {note && (
+          <p className="login-note" role="alert">
+            <Icon name="clock" size={16} /> {note}
+          </p>
+        )}
         <p className="muted">Choose a demo account. This prototype uses mock sign-in, so there is no password.</p>
         <div className="login-users">
+          {usersError && (
+            <div className="login-error" role="alert">
+              <span>Couldn't load the demo accounts. {usersError}</span>
+              <button className="btn" onClick={onRetryUsers}>
+                <Icon name="refresh" /> Try again
+              </button>
+            </div>
+          )}
           {users.length === 0 &&
+            !usersError &&
             [0, 1, 2].map((i) => <div key={i} className="skeleton login-skel" aria-hidden="true" />)}
           {users.map((u) => (
             <button key={u.email} className="login-user" onClick={() => onLogin(u.email)}>
@@ -197,7 +217,7 @@ function escapeHtml(s) {
 }
 
 async function buildPreview(file, ext) {
-  const text = (await file.text()).replace(/^﻿/, '');
+  const text = (await file.text()).replace(/^\uFEFF/, '');
   let html;
   if (ext === '.md') {
     const { marked } = await import('marked');
@@ -218,7 +238,7 @@ function matches(d, q) {
   return `${d.title} ${d.snippet || ''}`.toLowerCase().includes(q);
 }
 
-function DocList({ lists, loading, onCreate, onPickFile, busy, tab, setTab }) {
+function DocList({ lists, loading, listError, onRetry, onCreate, onPickFile, busy, tab, setTab }) {
   const [query, setQuery] = useState('');
   const q = useDeferredValue(query.trim().toLowerCase());
   const owned = q ? lists.owned.filter((d) => matches(d, q)) : lists.owned;
@@ -238,7 +258,7 @@ function DocList({ lists, loading, onCreate, onPickFile, busy, tab, setTab }) {
         </div>
         <div className="home-actions">
           <button className="btn" onClick={onPickFile} disabled={busy}>
-            <Icon name="upload" /> Import<span className="desktop-only">&nbsp;file</span>
+            <Icon name="upload" /> Import<span className="desktop-only">{' '}file</span>
           </button>
           <button className="btn btn-primary desktop-only" onClick={onCreate} disabled={busy}>
             <Icon name="plus" /> New document
@@ -255,6 +275,10 @@ function DocList({ lists, loading, onCreate, onPickFile, busy, tab, setTab }) {
           aria-label="Search documents"
         />
       </div>
+      {listError ? (
+        <ErrorScreen kind={kindFor(listError)} error={listError} onRetry={onRetry} home={false} compact />
+      ) : (
+      <>
       <Section
         id="owned"
         title="My documents"
@@ -283,6 +307,8 @@ function DocList({ lists, loading, onCreate, onPickFile, busy, tab, setTab }) {
           </>
         }
       />
+      </>
+      )}
       <nav className="bottom-nav" aria-label="Documents">
         <button className={`nav-item ${tab === 'owned' ? 'is-current' : ''}`} aria-current={tab === 'owned' ? 'page' : undefined} onClick={() => setTab('owned')}>
           <Icon name="doc" size={22} />
@@ -304,7 +330,8 @@ function DocList({ lists, loading, onCreate, onPickFile, busy, tab, setTab }) {
 }
 
 export default function App() {
-  const { docId } = useHashRoute();
+  const { docId, notFound } = useHashRoute();
+  const online = useOnline();
   const [user, setUser] = useState(undefined); // undefined = loading, null = signed out
   const [users, setUsers] = useState([]);
   const [lists, setLists] = useState({ owned: [], shared: [] });
@@ -313,6 +340,13 @@ export default function App() {
   const [toasts, setToasts] = useState([]);
   const [tab, setTab] = useState('owned');
   const [preview, setPreview] = useState(null);
+  const [usersError, setUsersError] = useState('');
+  const [bootError, setBootError] = useState(null);
+  const [listError, setListError] = useState(null);
+  const [listKey, setListKey] = useState(0);
+  const [bootKey, setBootKey] = useState(0);
+  const [note, setNote] = useState('');
+  const [newVersion, setNewVersion] = useState(false);
   const fileRef = useRef(null);
 
   const toast = useCallback((text, kind = 'info') => {
@@ -322,32 +356,73 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    api.demoUsers().then((r) => setUsers(r.users)).catch(() => {});
-    api
-      .me()
-      .then((r) => setUser(r.user))
-      .catch(() => setUser(null));
-  }, []);
-
-  const refresh = useCallback(async () => {
-    try {
-      setLists(await api.listDocs());
-    } catch (e) {
-      if (e.status === 401) setUser(null);
-      else toast(`Couldn't load your documents. ${e.message}`, 'error');
-    } finally {
-      setLoading(false);
-    }
-  }, [toast]);
+    api.demoUsers().then(
+      (r) => (setUsers(r.users), setUsersError('')),
+      (e) => setUsersError(e.message),
+    );
+    api.me().then(
+      (r) => setUser(r.user),
+      (e) => (e.status === 401 ? setUser(null) : setBootError(e)),
+    );
+  }, [bootKey]);
 
   useEffect(() => {
-    if (user && !docId) refresh();
-  }, [user, docId, refresh]);
+    if (!user || docId) return undefined;
+    let live = true;
+    api
+      .listDocs()
+      .then(
+        (r) => live && (setLists(r), setListError(null)),
+        (e) => live && e.status !== 401 && setListError(e),
+      )
+      .finally(() => live && setLoading(false));
+    return () => {
+      live = false;
+    };
+  }, [user, docId, listKey]);
+
+  // A 401 on any call means the session cookie expired: back to sign-in, with a note saying why.
+  // Uncaught errors become a toast rather than a blank screen; a failed chunk load means a new deploy.
+  useEffect(() => {
+    let last = 0;
+    const onExpired = () => {
+      setUser(null);
+      setNote('Your session expired. Sign in again to continue.');
+    };
+    const onError = (e) => {
+      const msg = String(e?.reason?.message || e?.message || e?.reason || '');
+      if (/ResizeObserver loop/.test(msg)) return;
+      if (Date.now() - last < 3000) return;
+      last = Date.now();
+      toast('Something went wrong. If it keeps happening, reload the page.', 'error');
+    };
+    const onPreload = (e) => {
+      e.preventDefault();
+      setNewVersion(true);
+    };
+    window.addEventListener('session-expired', onExpired);
+    window.addEventListener('error', onError);
+    window.addEventListener('unhandledrejection', onError);
+    window.addEventListener('vite:preloadError', onPreload);
+    return () => {
+      window.removeEventListener('session-expired', onExpired);
+      window.removeEventListener('error', onError);
+      window.removeEventListener('unhandledrejection', onError);
+      window.removeEventListener('vite:preloadError', onPreload);
+    };
+  }, [toast]);
+
+  function retryList() {
+    setLoading(true);
+    setListError(null);
+    setListKey((k) => k + 1);
+  }
 
   async function login(email) {
     try {
       const r = await api.login(email);
       setLoading(true);
+      setNote('');
       setUser(r.user);
       setTab('owned');
       go('/');
@@ -402,6 +477,24 @@ export default function App() {
     }
   }
 
+  const toastsEl = <Toasts toasts={toasts} dismiss={(id) => setToasts((t) => t.filter((x) => x.id !== id))} />;
+  if (newVersion) return <StandaloneError kind="new-version" home={false} />;
+  if (bootError)
+    return (
+      <StandaloneError
+        kind={kindFor(bootError)}
+        error={bootError}
+        home={false}
+        onRetry={() => (setBootError(null), setBootKey((k) => k + 1))}
+      />
+    );
+  if (notFound && !user)
+    return (
+      <>
+        <StandaloneError kind="not-found" />
+        {toastsEl}
+      </>
+    );
   if (user === undefined)
     return (
       <div className="center muted" aria-busy="true">
@@ -412,9 +505,15 @@ export default function App() {
   return (
     <>
       {user === null ? (
-        <Login users={users} onLogin={login} />
+        <Login
+          users={users}
+          usersError={usersError}
+          onRetryUsers={() => (setUsersError(''), setBootKey((k) => k + 1))}
+          note={note}
+          onLogin={login}
+        />
       ) : (
-        <div className={`app ${docId ? 'in-doc' : 'in-home'}`}>
+        <div className={`app ${docId ? 'in-doc' : notFound ? 'in-error' : 'in-home'}`}>
           <header className="topbar">
             <a className="brand" href="#/" aria-label="Ajaia Docs home">
               <span className="logo" aria-hidden="true" /> <span className="brand-name">Ajaia Docs</span>
@@ -438,12 +537,21 @@ export default function App() {
               </button>
             </div>
           </header>
-          {docId ? (
+          {!online && (
+            <div className="offline-banner" role="status">
+              <Icon name="offline" size={16} /> You're offline. Edits are kept here and save when you reconnect.
+            </div>
+          )}
+          {notFound ? (
+            <ErrorScreen kind="not-found" />
+          ) : docId ? (
             <DocPage key={`${docId}-${user.id}`} id={docId} user={user} users={users} toast={toast} />
           ) : (
             <DocList
               lists={lists}
               loading={loading}
+              listError={listError}
+              onRetry={retryList}
               onCreate={create}
               onPickFile={() => fileRef.current?.click()}
               busy={busy}
@@ -465,7 +573,7 @@ export default function App() {
           <ImportPreview preview={preview} busy={busy} onCancel={() => setPreview(null)} onConfirm={() => upload(preview.file)} />
         </div>
       )}
-      <Toasts toasts={toasts} dismiss={(id) => setToasts((t) => t.filter((x) => x.id !== id))} />
+      {toastsEl}
     </>
   );
 }
