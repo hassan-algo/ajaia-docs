@@ -1,40 +1,46 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import type { Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { createMemoryPool } from '../server/memdb.js';
 import { createApp } from '../server/app.js';
 import { migrate } from '../server/db.js';
 
-let server;
-let base;
+let server: Server;
+let base: string;
+
+// Response bodies are checked field by field with assert, so they stay loosely typed here.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Json = any;
 
 before(async () => {
   const db = createMemoryPool();
   await migrate(db);
   const app = createApp({ db, sessionSecret: 'test-secret', rateLimitPerMin: 10_000 });
   server = app.listen(0);
-  base = `http://127.0.0.1:${server.address().port}/api`;
+  base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api`;
 });
 after(() => server.close());
 
-async function login(email) {
+async function login(email: string): Promise<string> {
   const res = await fetch(`${base}/login`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ email }),
   });
   assert.equal(res.status, 200);
-  return res.headers.get('set-cookie').split(';')[0];
+  return (res.headers.get('set-cookie') ?? '').split(';')[0];
 }
 
-function client(cookie) {
-  return async (method, path, body) => {
+function client(cookie: string) {
+  return async (method: string, path: string, body?: unknown): Promise<{ status: number; body: Json }> => {
     const res = await fetch(base + path, {
       method,
       headers: { cookie, ...(body ? { 'content-type': 'application/json' } : {}) },
       body: body ? JSON.stringify(body) : undefined,
     });
-    return { status: res.status, body: await res.json() };
+    return { status: res.status, body: (await res.json()) as Json };
   };
 }
 
@@ -84,10 +90,10 @@ test('sharing: non-shared user gets 403, shared user can read; view-only cannot 
 
   // Lists are separated: Alice owns it, Bob sees it under shared
   const aliceList = await alice('GET', '/documents');
-  assert.ok(aliceList.body.owned.some((d) => d.id === id));
+  assert.ok(aliceList.body.owned.some((d: Json) => d.id === id));
   const bobList = await bob('GET', '/documents');
-  assert.ok(bobList.body.shared.some((d) => d.id === id && d.owner === 'alice@demo.com'));
-  assert.ok(!bobList.body.owned.some((d) => d.id === id));
+  assert.ok(bobList.body.shared.some((d: Json) => d.id === id && d.owner === 'alice@demo.com'));
+  assert.ok(!bobList.body.owned.some((d: Json) => d.id === id));
 
   // Bob (edit) can save, Carol (view) cannot
   assert.equal((await bob('PATCH', `/documents/${id}`, { content: '<p>edited by bob</p>' })).status, 200);
@@ -95,7 +101,9 @@ test('sharing: non-shared user gets 403, shared user can read; view-only cannot 
   assert.equal((await carol('GET', `/documents/${id}`)).body.document.content, '<p>edited by bob</p>');
 
   // Revoking access takes effect immediately
-  const bobUserId = (await alice('GET', `/documents/${id}`)).body.document.shares.find((s) => s.email === 'bob@demo.com').user_id;
+  const bobUserId = (await alice('GET', `/documents/${id}`)).body.document.shares.find(
+    (s: Json) => s.email === 'bob@demo.com',
+  ).user_id;
   assert.equal((await alice('DELETE', `/documents/${id}/shares/${bobUserId}`)).status, 200);
   assert.equal((await bob('GET', `/documents/${id}`)).status, 403);
 });
@@ -119,18 +127,24 @@ test('stored HTML is sanitised against XSS', async () => {
   const alice = client(await login('alice@demo.com'));
   const { body } = await alice('POST', '/documents', {
     title: 'XSS',
-    content: '<p onclick="alert(1)">hi<script>alert(1)</script><img src=x onerror=alert(1)><a href="javascript:alert(1)">x</a></p><h2>ok</h2>',
+    content:
+      '<p onclick="alert(1)">hi<script>alert(1)</script><img src=x onerror=alert(1)><a href="javascript:alert(1)">x</a></p><h2>ok</h2>',
   });
   const html = body.document.content;
   assert.doesNotMatch(html, /script|onerror|onclick|javascript:|<img/i);
   assert.match(html, /<h2>ok<\/h2>/);
 });
 
-async function upload(cookie, name, content, type = 'text/plain') {
+async function upload(
+  cookie: string,
+  name: string,
+  content: string | Buffer,
+  type = 'text/plain',
+): Promise<{ status: number; body: Json }> {
   const form = new FormData();
   form.append('file', new Blob([content], { type }), name);
   const res = await fetch(`${base}/import`, { method: 'POST', headers: { cookie }, body: form });
-  return { status: res.status, body: await res.json() };
+  return { status: res.status, body: (await res.json()) as Json };
 }
 
 test('import: .md and .txt become new editable documents; bad type and size are rejected', async () => {
@@ -173,13 +187,14 @@ test('export: readers can download md/html/docx with a safe filename; outsiders 
   const carolCookie = await login('carol@demo.com');
   const { body } = await alice('POST', '/documents', {
     title: 'Q1 "Plan" / v2',
-    content: '<h1>Plan</h1><p>Some <strong>bold</strong> and <u>under</u></p><ul><li><p>one</p></li></ul><ol><li><p>first</p></li></ol>',
+    content:
+      '<h1>Plan</h1><p>Some <strong>bold</strong> and <u>under</u></p><ul><li><p>one</p></li></ul><ol><li><p>first</p></li></ol>',
   });
   const id = body.document.id;
 
   const md = await fetch(`${base}/documents/${id}/export?format=md`, { headers: { cookie: aliceCookie } });
   assert.equal(md.status, 200);
-  assert.match(md.headers.get('content-disposition'), /attachment; filename="Q1-Plan-v2\.md"/);
+  assert.match(md.headers.get('content-disposition') ?? '', /attachment; filename="Q1-Plan-v2\.md"/);
   const mdText = await md.text();
   assert.match(mdText, /^# Plan/m);
   assert.match(mdText, /\*\*bold\*\*/);
@@ -194,12 +209,18 @@ test('export: readers can download md/html/docx with a safe filename; outsiders 
   const buf = Buffer.from(await docx.arrayBuffer());
   assert.equal(buf.subarray(0, 2).toString(), 'PK', 'docx is a zip');
 
-  assert.equal((await fetch(`${base}/documents/${id}/export?format=pdf`, { headers: { cookie: aliceCookie } })).status, 400);
-  assert.equal((await fetch(`${base}/documents/${id}/export?format=md`, { headers: { cookie: carolCookie } })).status, 403);
+  assert.equal(
+    (await fetch(`${base}/documents/${id}/export?format=pdf`, { headers: { cookie: aliceCookie } })).status,
+    400,
+  );
+  assert.equal(
+    (await fetch(`${base}/documents/${id}/export?format=md`, { headers: { cookie: carolCookie } })).status,
+    403,
+  );
 
   // list includes snippet + sharedWith
   await alice('POST', `/documents/${id}/shares`, { email: 'bob@demo.com', role: 'view' });
-  const list = (await alice('GET', '/documents')).body.owned.find((d) => d.id === id);
+  const list = (await alice('GET', '/documents')).body.owned.find((d: Json) => d.id === id);
   assert.match(list.snippet, /^Plan Some bold and under one first$/);
   assert.deepEqual(list.sharedWith, [{ name: 'Bob Collaborator', email: 'bob@demo.com', role: 'view' }]);
 });
@@ -210,11 +231,43 @@ test('search: ?q= filters by title or text, only within documents the user can a
   await alice('POST', '/documents', { title: 'Zebra roadmap', content: '<p>stripes</p>' });
   await alice('POST', '/documents', { title: 'Other', content: '<p>mentions zebra in the body</p>' });
   await alice('POST', '/documents', { title: '100% done_list', content: '<p>x</p>' });
-  const hits = (await alice('GET', '/documents?q=zebra')).body.owned.map((d) => d.title).sort();
+  const hits = (await alice('GET', '/documents?q=zebra')).body.owned.map((d: Json) => d.title).sort();
   assert.deepEqual(hits, ['Other', 'Zebra roadmap']);
   // wildcards are literal
-  assert.deepEqual((await alice('GET', '/documents?q=%25')).body.owned.map((d) => d.title), ['100% done_list']);
+  assert.deepEqual(
+    (await alice('GET', '/documents?q=%25')).body.owned.map((d: Json) => d.title),
+    ['100% done_list'],
+  );
   // Carol cannot find Alice's documents
   const c = (await carol('GET', '/documents?q=zebra')).body;
   assert.equal(c.owned.length + c.shared.length, 0);
+});
+
+test('errors are JSON with a request id; unknown API routes are 404', async () => {
+  const res = await fetch(`${base}/no-such-route`);
+  assert.equal(res.status, 404);
+  const body = (await res.json()) as Json;
+  assert.equal(body.error, 'Not found');
+  assert.match(body.requestId, /^[0-9a-f-]{36}$/);
+  assert.equal(res.headers.get('x-request-id'), body.requestId);
+  const bad = await fetch(`${base}/login`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: '{',
+  });
+  assert.equal(bad.status, 400);
+  assert.equal(((await bad.json()) as Json).error, 'Invalid JSON body');
+});
+
+test('rate limiting answers 429 with a JSON error', async () => {
+  const limited = createApp({ db: createMemoryPool(), sessionSecret: 'test-secret', rateLimitPerMin: 1 }).listen(0);
+  try {
+    const url = `http://127.0.0.1:${(limited.address() as AddressInfo).port}/api/me`;
+    assert.equal((await fetch(url)).status, 401);
+    const res = await fetch(url);
+    assert.equal(res.status, 429);
+    assert.match(((await res.json()) as Json).error, /Too many requests/);
+  } finally {
+    limited.close();
+  }
 });

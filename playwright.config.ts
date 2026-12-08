@@ -17,9 +17,13 @@ export default defineConfig({
   webServer: process.env.E2E_BASE_URL
     ? undefined
     : {
-        command: 'node server/index.js',
+        command: 'node --import tsx server/index.ts',
         port,
         reuseExistingServer: false,
-        env: { PORT: String(port), DATABASE_URL: process.env.DATABASE_URL || 'memory', SESSION_SECRET: 'e2e-secret-e2e-secret-e2e-secret-0123' },
+        env: {
+          PORT: String(port),
+          DATABASE_URL: process.env.DATABASE_URL || 'memory',
+          SESSION_SECRET: 'e2e-secret-e2e-secret-e2e-secret-0123',
+        },
       },
 });

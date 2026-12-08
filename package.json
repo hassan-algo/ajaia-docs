@@ -8,10 +8,15 @@
     "node": "22.x"
   },
   "scripts": {
-    "dev": "node --watch server/index.js & vite",
+    "dev": "tsx watch server/index.ts & vite",
     "build": "vite build",
-    "start": "node server/index.js",
-    "test": "node --test test/*.test.js",
+    "build:server": "tsc -p tsconfig.build.json",
+    "start": "node build/server/index.js",
+    "typecheck": "tsc --noEmit -p .",
+    "lint": "eslint .",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "test": "node --import tsx --test test/*.test.ts",
     "test:e2e": "playwright test"
   },
   "dependencies": {
@@ -36,8 +41,22 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@eslint/js": "^10.0.1",
     "@playwright/test": "^1.65.2",
-    "pg-mem": "^3.0.14"
+    "@types/express": "^5.0.6",
+    "@types/multer": "^2.3.0",
+    "@types/node": "^22.20.7",
+    "@types/pg": "^8.23.1",
+    "@types/sanitize-html": "^2.16.2",
+    "@types/turndown": "^5.0.6",
+    "eslint": "^10.16.0",
+    "eslint-plugin-react-hooks": "^7.1.1",
+    "globals": "^17.15.0",
+    "pg-mem": "^3.0.14",
+    "prettier": "^3.10.2",
+    "tsx": "^4.23.15",
+    "typescript": "^6.0.3",
+    "typescript-eslint": "^8.75.0"
   },
   "overrides": {
     "htmlparser2": "^9.1.0"

@@ -3,7 +3,9 @@ import { chromium } from '@playwright/test';
 
 const base = process.env.BASE_URL || 'http://localhost:3000';
 const out = process.argv[2] || 'docs/screenshots';
-const browser = await chromium.launch(process.env.PW_CHROMIUM_PATH ? { executablePath: process.env.PW_CHROMIUM_PATH } : {});
+const browser = await chromium.launch(
+  process.env.PW_CHROMIUM_PATH ? { executablePath: process.env.PW_CHROMIUM_PATH } : {},
+);
 
 async function shoot(viewport, prefix) {
   const ctx = await browser.newContext({ viewport, deviceScaleFactor: 2 });
