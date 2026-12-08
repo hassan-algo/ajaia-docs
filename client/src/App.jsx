@@ -1,5 +1,5 @@
 import { useCallback, useDeferredValue, useEffect, useRef, useState } from 'react';
-import { api, IMPORT_ACCEPT, IMPORT_HINT, MAX_IMPORT_BYTES } from './api.js';
+import { api, ApiError, IMPORT_ACCEPT, IMPORT_HINT, MAX_IMPORT_BYTES } from './api.js';
 import DocPage from './DocPage.jsx';
 import ProfileMenu from './ProfileMenu.jsx';
 import ThemeSwitch from './ThemeSwitch.jsx';
@@ -7,6 +7,24 @@ import { Avatar, Icon, timeAgo, useDismiss } from './ui.jsx';
 import { ErrorScreen, kindFor, StandaloneError, useOnline } from './errors.jsx';
 
 // Routes: "#/" (documents) and "#/doc/:id". Anything else, including a path other than "/", is not found.
+
+// Noise that must not reach the user as "Something went wrong": browser layout warnings, cancelled or failed
+// network calls (the offline banner covers those), and errors from other origins (extensions, injected scripts)
+// that carry no stack or message we can use. Real uncaught app errors still show the toast.
+function isBenignError(e) {
+  const err = e?.reason ?? e?.error;
+  const msg = String(err?.message || e?.message || (typeof err === 'string' ? err : '') || '');
+  if (/ResizeObserver loop/i.test(msg)) return true;
+  if (err?.name === 'AbortError' || /\babort(ed)?\b/i.test(msg)) return true;
+  if (err instanceof ApiError) return true; // already handled where the call was made (status 0 = network)
+  if (err?.name === 'TypeError' && /Failed to fetch|NetworkError|Load failed|network/i.test(msg)) return true;
+  if (e?.type === 'error') {
+    if (!err && (!msg || /^Script error\.?$/i.test(msg))) return true;
+    if (e.filename && !e.filename.startsWith(window.location.origin)) return true;
+  }
+  return false;
+}
+
 function useHashRoute() {
   const [hash, setHash] = useState(window.location.hash);
   useEffect(() => {
@@ -552,9 +570,10 @@ export default function App() {
       setNote('Your session expired. Sign in again to continue.');
     };
     const onError = (e) => {
-      const msg = String(e?.reason?.message || e?.message || e?.reason || '');
-      if (/ResizeObserver loop/.test(msg)) return;
-      if (Date.now() - last < 3000) return;
+      const err = e?.reason ?? e?.error;
+      console.error('Uncaught:', err ?? e?.message ?? e);
+      if (isBenignError(e)) return;
+      if (Date.now() - last < 30_000) return;
       last = Date.now();
       toast('Something went wrong. If it keeps happening, reload the page.', 'error');
     };

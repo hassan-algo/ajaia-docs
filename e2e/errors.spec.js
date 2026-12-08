@@ -106,3 +106,30 @@ test('if the app script never loads, the page shows a reload message instead of 
   await expect(page.getByText("Ajaia Docs didn't load")).toBeVisible({ timeout: 15_000 });
   await expect(page.getByRole('link', { name: 'Reload' })).toBeVisible();
 });
+
+test('benign noise (ResizeObserver loop, aborted fetch, cross-origin script error) shows no toast; a real error does', async ({
+  page,
+}) => {
+  const logged = [];
+  page.on('console', (m) => m.type() === 'error' && logged.push(m.text()));
+  await page.goto('/');
+  await page.getByRole('button', { name: /Alice Owner/ }).click();
+  await expect(page.locator('.profile-btn')).toBeVisible();
+  await page.evaluate(() => {
+    window.dispatchEvent(new ErrorEvent('error', { message: 'ResizeObserver loop completed with undelivered notifications.' }));
+    window.dispatchEvent(new ErrorEvent('error', { message: 'Script error.' }));
+    const c = new AbortController();
+    fetch('/api/documents', { signal: c.signal }); // left unhandled on purpose: rejects with an AbortError
+    c.abort();
+    Promise.reject(new TypeError('Failed to fetch'));
+  });
+  await page.waitForTimeout(800);
+  await expect(page.locator('.toast-error')).toHaveCount(0);
+  expect(logged.some((t) => /Uncaught/.test(t))).toBe(true);
+
+  await page.evaluate(() => setTimeout(() => { throw new Error('real bug'); }));
+  await expect(page.locator('.toast-error')).toContainText('Something went wrong');
+  await page.evaluate(() => setTimeout(() => { throw new Error('real bug again'); }));
+  await page.waitForTimeout(500);
+  await expect(page.locator('.toast-error')).toHaveCount(1); // at most once per 30 s
+});

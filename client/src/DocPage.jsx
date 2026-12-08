@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useEditor, useEditorState, EditorContent } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
 import { api, TITLE_MAX } from './api.js';
@@ -225,7 +226,10 @@ function Sheet({ mobile, open, onClose, label, className, as = 'div', children }
   }, [open, mobile]);
   if (!open) return null;
   const Tag = as;
-  return (
+  // On phones the sheet is portalled to <body>: the doc header is its own stacking context, and a sheet left inside
+  // it was drawn under the docked toolbar.
+  const wrap = (node) => (mobile ? createPortal(node, document.body) : node);
+  return wrap(
     <>
       {mobile && (
         <div
@@ -249,7 +253,7 @@ function Sheet({ mobile, open, onClose, label, className, as = 'div', children }
         {mobile && <span className="sheet-grip" aria-hidden="true" />}
         {children}
       </Tag>
-    </>
+    </>,
   );
 }
 
