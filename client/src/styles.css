@@ -279,7 +279,7 @@ h1, h2, h3, h4 { text-wrap: balance; }
 .modal-head { display: flex; align-items: flex-start; gap: 12px; padding: 18px 18px 12px 20px; }
 .modal-head h2 { margin: 0 0 2px; font-size: 18px; color: var(--ink); }
 .modal-head p { margin: 0; }
-.import-frame { flex: 1; width: 100%; min-height: 280px; height: 46vh; border: 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); background: #fff; }
+.import-frame { flex: 1; width: 100%; min-height: 280px; height: 46vh; border: 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); background: var(--surface); }
 .modal-actions { display: flex; justify-content: flex-end; gap: 8px; padding: 14px 20px calc(14px + var(--safe-b)); }
 
 .center-panel { max-width: 520px; margin: 80px auto; padding: 32px; background: var(--surface); border: 1px solid var(--line);
@@ -431,6 +431,7 @@ button, a, input, select, [role='radio'] { touch-action: manipulation; }
 
   /* Document: the app top bar gives way to a compact title bar with a ⋯ actions sheet */
   .in-doc .topbar { display: none; }
+  .in-doc:has(> .error-screen) .topbar { display: flex; } /* error screens keep the app bar: a way home */
   .docbar { position: sticky; top: 0; flex-wrap: nowrap; gap: 4px; min-height: 60px; padding: 6px 4px 6px 4px; }
   .title-wrap { flex: 1 1 auto; }
   .title-input { font-size: 17px !important; height: var(--tap); }
