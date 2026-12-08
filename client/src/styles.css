@@ -35,7 +35,8 @@
   -webkit-text-size-adjust: 100%;
 }
 * { box-sizing: border-box; }
-html, body { overflow-x: hidden; }
+html, body { overflow-x: clip; } /* clip, not hidden: hidden would break position: sticky */
+html { scroll-padding-top: calc(var(--topbar-h) + 72px); }
 body { margin: 0; min-height: 100vh; min-height: 100dvh; }
 button, input, select { font: inherit; color: inherit; }
 button { -webkit-tap-highlight-color: transparent; }
@@ -125,8 +126,11 @@ h1, h2, h3, h4 { text-wrap: balance; }
 .home-title { font-size: 26px; line-height: 1.2; letter-spacing: -0.02em; color: var(--ink); margin: 0 0 4px; }
 .home-hint { margin: 0; }
 .home-actions { display: flex; gap: 8px; }
-.search { position: relative; display: flex; align-items: center; margin-bottom: 28px; max-width: 420px; color: var(--faint); }
-.search .icon { position: absolute; left: 12px; pointer-events: none; }
+.search { position: sticky; top: var(--topbar-h); z-index: 12; display: flex; align-items: center; margin: 0 -24px 20px; padding: 10px 24px;
+  background: var(--bg); color: var(--faint); }
+.search .icon { left: 36px; }
+.search input { max-width: 420px; }
+.search .icon { position: absolute; pointer-events: none; }
 .search input { width: 100%; height: 40px; padding: 0 12px 0 38px; border: 1px solid var(--line); border-radius: var(--r-sm);
   background: var(--surface); color: var(--ink); }
 .search input::placeholder { color: var(--faint); }
@@ -184,7 +188,7 @@ h1, h2, h3, h4 { text-wrap: balance; }
 .share-btn { margin-left: 4px; }
 .menu-wrap { position: relative; }
 
-.toolbar, .findbar { position: sticky; top: calc(var(--topbar-h) + var(--docbar-h)); z-index: 10; display: flex; align-items: center; gap: 2px;
+.toolbar, .findbar { position: sticky; box-shadow: 0 0 0 8px var(--bg); top: calc(var(--topbar-h) + var(--docbar-h)); z-index: 10; display: flex; align-items: center; gap: 2px;
   margin: 16px auto 0; max-width: 816px; padding: 6px 8px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--r); }
 .toolbar { flex-wrap: wrap; }
 .tool { display: inline-grid; place-items: center; min-width: 36px; height: 36px; padding: 0 8px; border: 0; border-radius: var(--r-sm);
@@ -310,7 +314,10 @@ h1, h2, h3, h4 { text-wrap: balance; }
   .home-head { margin-bottom: 14px; }
   .home-title { font-size: 22px; }
   .home-actions { display: none; }
-  .search { max-width: none; margin-bottom: 20px; }
+  .search { margin: 0 -16px 12px; padding: 8px 16px; }
+  .search .icon { left: 28px; }
+  .search input { max-width: none; }
+  html { scroll-padding-top: 16px; scroll-padding-bottom: 96px; }
   .search input { height: 48px; }
   .home.tab-owned #shared, .home.tab-shared #owned { display: none; }
   .doc-grid { grid-template-columns: 1fr; gap: 10px; }

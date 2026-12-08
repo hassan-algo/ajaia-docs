@@ -132,13 +132,18 @@ function FindBar({ editor, onClose }) {
   );
 }
 
-function Editor({ initialContent, editable, onChange, findOpen, setFindOpen }) {
+function Editor({ initialContent, editable, onChange, findOpen, setFindOpen, mobile }) {
   const editor = useEditor({
     extensions: [StarterKit.configure({ link: { openOnClick: false } }), Find],
     content: initialContent || '<p></p>',
     editable,
     immediatelyRender: true,
-    editorProps: { attributes: { class: 'prose', 'aria-label': 'Document body' } },
+    editorProps: {
+      attributes: { class: 'prose', 'aria-label': 'Document body' },
+      // Keep the caret clear of the sticky header + toolbar (desktop) or the docked toolbar (phone).
+      scrollMargin: mobile ? { top: 24, bottom: 120, left: 0, right: 0 } : { top: 200, bottom: 48, left: 0, right: 0 },
+      scrollThreshold: mobile ? { top: 24, bottom: 120, left: 0, right: 0 } : { top: 200, bottom: 48, left: 0, right: 0 },
+    },
     onUpdate: ({ editor: e }) => onChange(e.getHTML()),
   });
   useEffect(() => {
@@ -592,6 +597,7 @@ export default function DocPage({ id, user, users, toast }) {
             onChange={(html) => queue({ content: html })}
             findOpen={findOpen}
             setFindOpen={setFindOpen}
+            mobile={mobile}
           />
         </div>
         {isOwner && (

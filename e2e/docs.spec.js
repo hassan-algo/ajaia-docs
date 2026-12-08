@@ -180,3 +180,31 @@ test.describe('phone (390px)', () => {
     await noOverflow();
   });
 });
+
+for (const [label, viewport] of [
+  ['desktop', { width: 1280, height: 800 }],
+  ['phone', { width: 390, height: 844 }],
+]) {
+  test(`formatting toolbar stays on screen while scrolling a long document (${label})`, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    await signIn(page, 'Alice Owner');
+    const created = await page.evaluate(async () => {
+      const body = Array.from({ length: 80 }, (_, i) => `<p>Paragraph ${i + 1} of a long document.</p>`).join('');
+      const r = await fetch('/api/documents', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ title: 'Long document', content: body }),
+      });
+      return (await r.json()).document.id;
+    });
+    await page.goto(`/#/doc/${created}`);
+    await expect(page.locator('.prose p').last()).toHaveText('Paragraph 80 of a long document.');
+    await page.mouse.wheel(0, 4000);
+    await page.waitForTimeout(300);
+    expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(1000);
+    const box = await page.getByRole('toolbar', { name: 'Formatting' }).boundingBox();
+    expect(box.y).toBeGreaterThanOrEqual(0);
+    expect(box.y + box.height).toBeLessThanOrEqual(viewport.height + 1);
+    await expect(page.getByRole('button', { name: /^Bold/ })).toBeInViewport();
+  });
+}
